@@ -27,6 +27,7 @@
 .build/Turchin/Shapes.olean: .build/Turchin/Positive.olean 
 .build/Turchin/Simulation.olean: .build/Turchin/Reduction.olean 
 .build/Turchin/Termination.olean: .build/Turchin/Wqo.olean .build/Turchin/Drive.olean .build/Turchin/Shapes.olean .build/Turchin/PostPass.olean .build/Turchin/Open.olean 
+.build/Turchin/Trace.olean: .build/Turchin/Positive.olean 
 .build/Turchin/TransientAudit.olean: .build/Turchin/TransientWhistle.olean 
 .build/Turchin/TransientWhistle.olean: 
 .build/Turchin/Wqo.olean: .build/Turchin/Positive.olean 
