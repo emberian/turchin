@@ -353,7 +353,7 @@ the constructor bridge, the quoted lower variable `x`, and the template depth fu
 The only free outer variable is the whole source expression. -/
 def generatedCompiler : Option (Prog × Tm) := supercompile 3500 compilerInput compilerGoal
 
-private def unary (n : Nat) := wrapS n (atom "Z")
+def unary (n : Nat) := wrapS n (atom "Z")
 
 /-- Checks exact equality of quoted output with the *same annotated inner call*, then
 decodes and executes the emitted target at all seven inputs. A failed evaluation, quoted
@@ -373,31 +373,13 @@ def compilerCost (compiler : Prog × Tm) (e : Tm) : Option Nat :=
 
 #guard compilerGoal.fv == ["src"]
 
-#guard generatedCompiler.any fun out =>
-  out.1.length == 7 && checkWellFormed out.1 && compilerCost out src == some 14 &&
-  interpSamples.all fun (_,e) => sampleAgrees out e
-
-#guard match Negative.supercompile 3500 compilerInput compilerGoal, generatedCompiler with
-  | some neg, some pos => neg == pos
-  | _, _ => false
-
-private def onlineResult (fuel : Nat) (p : Prog) (t : Tm) :=
+def onlineResult (fuel : Nat) (p : Prog) (t : Tm) :=
   (eval 200000 scBtCore (scCoreCall fuel p t)).bind unquoteOut
 
-#guard [(naive,matchAAB), (lists,appApp), (lists,revNil), (interp,call "int" [src,v "x"]),
-        (walkerForced,walkL0)].all fun (p,t) =>
-  match onlineResult 200 p t, supercompile 200 p t with
-  | some (some a), some b => canonOut a == canonOut b
-  | _, _ => false
-
-#guard onlineResult 8 growLoop (call "f" [v "x"]) == some none
-
-#guard match onlineResult 200 walker walkL0, supercompile 200 walker walkL0 with
-  | some (some (p,a)), some (q,b) =>
-    p.length == 21 && q.length == 21 && (strings 6).all fun input =>
-      let s := [("i",strOf input)]
-      let ref := eval 500 walker (walkL0.subst s)
-      ref.isSome && eval 500 p (a.subst s) == ref && eval 500 q (b.subst s) == ref
-  | _, _ => false
+/-! The run-time checks of `generatedCompiler` (seven rules, cost 14, agreement on all
+`interpSamples`, equality with the `Negative` driver, and agreement of `scBtCore` with
+`Positive.supercompile` on the first-level benchmarks) are executed by the native program
+`Run/OnionCheck.lean` (`make check-onion`). Elaborating them here with `#guard` took more than
+14 GB in the Lean interpreter. -/
 
 end Turchin.Onion
