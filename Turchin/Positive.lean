@@ -633,7 +633,7 @@ def interp : Prog :=
 def src : Tm := .app (.con "Add") [atom "X", .app (.con "Add") [atom "X", .app (.con "Lit") [.app (.con "S") [atom "Z"]]]]
 #eval IO.println (showSc interp (call "int" [src, v "x"]))
 
-/-! ## The obstacle to self-application, at the size of fourteen rules
+/-! ## The obstacle to self-application, at the size of ten rules
 
 `walk` runs a known three-state machine (`next`) on an unknown input and, like a supercompiler, keeps
 the list of states it has been in and stops when the current state is in the list. Everything about
@@ -668,5 +668,24 @@ def walkL0 : Tm := call "walk" [v "i", atom "L0", nil]
 
 -- Number of rules: residual against original.
 #eval (supercompile 200 walker walkL0).map fun (p', _) => (p'.length, walker.length)
+
+/-! ### The same walker with the next state forced before it is stored
+
+One g-function with a clause per state (`force`) makes `next(l, b)` a value before `walk` is called
+again, so the state and the list in every later configuration are constants, no configuration embeds
+an earlier one, and the residual program is the automaton: no list, no `mem`. The whistle is the same
+one. What changed is how the program under supercompilation is written; this is "the trick" of
+partial evaluation, and it works here because the set of states is finite and known. -/
+
+def walkerForced : Prog :=
+  (walker.filter fun r => !(r.name == "input" && r.pat.map (·.1) == some "Cons")) ++
+  [ { name := "input", pat := some ("Cons", ["b", "bs"]), params := ["l", "hist"],
+      body := call "force" [call "next" [v "l", v "b"], v "bs", v "l", v "hist"] } ] ++
+  ["L0", "L1", "L2"].map fun s =>
+    { name := "force", pat := some (s, []), params := ["bs", "l", "hist"],
+      body := call "walk" [v "bs", atom s, cons (v "l") (v "hist")] }
+
+#eval IO.println (showSc walkerForced walkL0)
+#eval agree walkerForced walkL0 ["i"] 6
 
 end Turchin
