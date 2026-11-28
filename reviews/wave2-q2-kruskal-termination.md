@@ -67,13 +67,13 @@ From this worktree, the following commands compile both modules and check each L
 ```sh
 set -euo pipefail
 export LEAN_PATH=.build
-/Users/ember/.elan/bin/lean -o .build/Turchin/Wqo.olean Turchin/Wqo.lean
-/Users/ember/.elan/bin/lean -o .build/Turchin/Termination.olean Turchin/Termination.lean
+lean -o .build/Turchin/Wqo.olean Turchin/Wqo.lean
+lean -o .build/Turchin/Termination.olean Turchin/Termination.lean
 python3 - <<'PY'
 import pathlib, re, subprocess
 review = pathlib.Path("reviews/wave2-q2-kruskal-termination.md").read_text()
 for source in re.findall(r"^```lean\n(.*?)^```$", review, re.M | re.S):
-    subprocess.run(["/Users/ember/.elan/bin/lean", "--stdin"], input=source, text=True, check=True)
+    subprocess.run(["lean", "--stdin"], input=source, text=True, check=True)
 PY
 ```
 
