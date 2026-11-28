@@ -256,9 +256,25 @@ def dynamicFocus (a : Term) : Bool :=
   | cell first _ => (known first).isNone
   | _ => (known a).isNone
 
+private structure Prepared where
+  value : Term
+  fresh : String
+  bindings : List (String × Term)
+
+/-- Name computed fields left-to-right while retaining static siblings. The
+stack contains pending strict lets in reverse evaluation order. -/
+private def prepare (t : Term) (fresh : String) (bindings : List (String × Term)) : Prepared :=
+  if ready t then ⟨t,fresh,bindings⟩ else
+    match t with
+    | cell l r =>
+      let a := prepare l fresh bindings
+      let b := prepare r a.fresh a.bindings
+      ⟨cell a.value b.value,b.fresh,b.bindings⟩
+    | _ => ⟨v fresh,"$" ++ fresh,(fresh,t) :: bindings⟩
+
 /-- Online call unfolding. A second call with unknown leading argument folds
 to its generic source equation. Known leading data may drive recursion further.
-A non-value strict actual stays under its source call. -/
+Computed fields of a strict actual are named before unfolding. -/
 partial def drive (p env hist : Term) (fresh : String) (t : Term) : Machine Term := do
   tick
   let go := drive p env hist fresh
@@ -282,8 +298,10 @@ partial def drive (p env hist : Term) (fresh : String) (t : Term) : Machine Term
   | op 0 "call" (cell key@(data (.sym f)) a) =>
     let arg ← go a
     let some b := assoc key p | return invoke f arg
-    if !ready arg || (dynamicFocus arg && (assoc key hist).isSome) then return invoke f arg
-    drive p (bind (atom "arg") arg unit) (bind key yes hist) fresh b
+    let q := prepare arg fresh []
+    let r ← if dynamicFocus q.value && (assoc key hist).isSome then pure (invoke f q.value)
+      else drive p (bind (atom "arg") q.value unit) (bind key yes hist) q.fresh b
+    return q.bindings.foldl (fun body (x,rhs) => letE x rhs body) r
   | _ => return t
 
 /-- The input interface reserves dollar-prefixed free names for residual lets.
@@ -428,14 +446,27 @@ private def driverRules : Prog := [
     ifIs (kind (v "env")) "cell"
       (branch (eq (v "key") (projL (projL (v "env")))) yes
         (fn "has" [projR (v "env"),v "key"])) no),
+  rule "prepare" ["a","fresh","frames"] (
+    branch (isReady (v "a")) (cell (v "a") (cell (v "fresh") (v "frames")))
+      (ifIs (kind (v "a")) "cell"
+        (withName "l" (fn "prepare" [projL (v "a"),v "fresh",v "frames"])
+          (withName "r" (fn "prepare" [projR (v "a"),projL (projR (v "l")),projR (projR (v "l"))])
+            (cell (raw (projL (v "l")) (projL (v "r"))) (projR (v "r")))))
+        (cell (rVar (v "fresh")) (cell (prim "nextName" (v "fresh"))
+          (install (v "fresh") (v "a") (v "frames")))))),
+  rule "wrap" ["frames","body"] (
+    ifIs (kind (v "frames")) "cell"
+      (withName "frame" (projL (v "frames"))
+        (fn "wrap" [projR (v "frames"),elet (projL (v "frame")) (projR (v "frame")) (v "body")]))
+      (v "body")),
   rule "unfold" ["actual","key","body","hist","fresh","p"] (
-    let generic := ecall (v "key") (v "actual")
-    let deeper := walk (v "body") (install (atom "arg") (v "actual") unit)
-      (install (v "key") yes (v "hist")) (v "fresh")
-    branch (isReady (v "actual"))
-      (branch (fn "dynamicFocus" [v "actual"])
-        (branch (getKey (v "hist") (v "key") no) generic deeper) deeper)
-      generic),
+    withName "packed" (fn "prepare" [v "actual",v "fresh",unit])
+      (withName "a" (projL (v "packed"))
+        (let deeper := walk (v "body") (install (atom "arg") (v "a") unit)
+              (install (v "key") yes (v "hist")) (projL (projR (v "packed")))
+         fn "wrap" [projR (projR (v "packed")),
+           branch (fn "dynamicFocus" [v "a"])
+             (branch (getKey (v "hist") (v "key") no) (ecall (v "key") (v "a")) deeper) deeper]))),
   rule "drive" ["t","env","hist","fresh","p"] (
     caseOf (kind (v "t"))
       [("cell", fn "mkCell" [descend (projL (v "t")),descend (projR (v "t"))]),
