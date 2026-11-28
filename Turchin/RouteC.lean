@@ -1171,55 +1171,143 @@ private def numeral : Nat → Turchin.Tm
   | 0 => Turchin.atom "Z"
   | n+1 => .app (.con "S") [numeral n]
 
-def nm (x : String) : String :=
-  if x.startsWith "$" && x.all (· == '$') then s!"${x.length}" else x
+private def residualOf (source : Turchin.Prog) (goal : Turchin.Tm) :=
+  scC 200000 (port source) (fromSGJ goal)
 
-partial def pp : Term → String
-  | data (.sym s) => s
-  | data (.cell a b) => s!"({pp (data a)} . {pp (data b)})"
-  | var 0 x => nm x
-  | var d x => s!"{x}^{d}"
-  | cell a b => s!"<{pp a}, {pp b}>"
-  | op 0 "let" (cell (data (.sym x)) (cell rhs body)) => s!"let {nm x} = {pp rhs};\n {pp body}"
-  | op 0 "if" (cell t (cell l r)) => s!"if {pp t} [{pp l}] else [{pp r}]"
-  | op 0 "call" (cell (data (.sym f)) a) => s!"{nm f}({pp a})"
-  | op 0 "prim" (cell (data (.sym f)) a) => s!"{f}!{pp a}"
-  | op d k a => s!"{k}^{d}[{pp a}]"
-
-def showC (r : Option (Prog × Term)) : String :=
-  match r with
-  | none => "out of budget"
-  | some (q,t) => "\n".intercalate ((q.map fun (f,b) => s!"{nm f} := {pp b}") ++ ["MAIN " ++ pp t])
-
-#eval IO.println (showC (scC 200000 (port Turchin.naive) (fromSGJ Turchin.matchAAB)))
-#eval IO.println (showC (scC 200000 (port Turchin.lists) (fromSGJ Turchin.appApp)))
-#eval IO.println (showC (scC 200000 (port Turchin.lists) (fromSGJ Turchin.revNil)))
-#eval IO.println (showC (scC 200000 interpC (fromSGJ (Turchin.call "int" [Turchin.src, Turchin.v "x"]))))
-#eval IO.println (showC (scC 200000 (port Turchin.walkerForced) (fromSGJ Turchin.walkL0)))
-
-#eval compareRun Turchin.naive Turchin.matchAAB (one "s" (words 6))
-#eval compareRun Turchin.lists Turchin.appApp ((words 2).flatMap fun x =>
-  (words 2).flatMap fun y => (words 2).map fun z => [("xs",x),("ys",y),("zs",z)])
-#eval compareRun Turchin.lists Turchin.revNil (one "xs" (words 5))
-#eval compareRun Turchin.interp (Turchin.call "int" [Turchin.src,Turchin.v "x"])
-  (one "x" ((List.range 8).map numeral))
-#eval compareRun Turchin.walkerForced Turchin.walkL0 (one "i" (words 6))
-
+/-- Evaluator steps of the source and of the residual program on one input. -/
 private def runOf (source : Turchin.Prog) (goal : Turchin.Tm) (σ : Turchin.Subst) : Option (Nat × Nat) := do
   let p := port source
   let e := fromSGJ goal
-  let (q,r) ← scC 200000 p e
+  let (q,r) ← residualOf source goal
   let env ← envOf σ
   return (← ticks p e env, ← ticks q r env)
 
+/-- Steps per element: the measurements at sizes 10, 20 and 40 lie on one line
+for both programs, and these are the two slopes over ten elements. -/
+private def slopes (f : Nat → Option (Nat × Nat)) : Option (Nat × Nat) := do
+  let (a,a') ← f 10
+  let (b,b') ← f 20
+  let (c,c') ← f 40
+  if c - b == 2 * (b - a) && c' - b' == 2 * (b' - a') then some (b - a, b' - a') else none
+
 private def run (c : String) (n : Nat) (last : List String) := Turchin.strOf (List.replicate n c ++ last)
 
-#eval [10,20,40].map fun n => runOf Turchin.naive Turchin.matchAAB [("s", run "A" n ["B"])]
-#eval [10,20,40].map fun n => runOf Turchin.lists Turchin.appApp
-  [("xs", run "A" n []), ("ys", run "B" 3 []), ("zs", run "A" 3 [])]
-#eval [10,20,40].map fun n => runOf Turchin.lists Turchin.appApp
-  [("xs", run "A" 3 []), ("ys", run "B" n []), ("zs", run "A" 3 [])]
-#eval [10,20,40].map fun n => runOf Turchin.lists Turchin.revNil [("xs", run "A" n [])]
+/-- Symbols of a residual expression, quoted material excluded. -/
+def syms : Term → List String
+  | data (.sym s) => [s]
+  | data (.cell a b) => syms (data a) ++ syms (data b)
+  | cell a b => syms a ++ syms b
+  | op 0 "K" _ => []
+  | op 0 _ a => syms a
+  | _ => []
+
+/-- The arguments of the calls in a residual expression. -/
+def callArgs : Term → List Term
+  | cell a b => callArgs a ++ callArgs b
+  | op 0 "call" (cell _ a) => a :: callArgs a
+  | op 0 "K" _ => []
+  | op 0 _ a => callArgs a
+  | _ => []
+
+/-- Variables that name the result of a call. -/
+def callResults : Term → List String
+  | cell a b => callResults a ++ callResults b
+  | op 0 "let" (cell (data (.sym x)) (cell rhs body)) =>
+    (match rhs with | op 0 "call" _ => [x] | _ => []) ++ callResults rhs ++ callResults body
+  | op 0 "K" _ => []
+  | op 0 _ a => callResults a
+  | _ => []
+
+private def bodies (r : Prog × Term) : List Term := r.2 :: r.1.map (·.2)
+
+/-- Every call in the residual program is a call of a residual function. -/
+private def closed (r : Prog × Term) : Bool :=
+  (bodies r).all fun b => (calls b).all fun f => r.1.any (·.1 == f)
+
+/-! ### The matcher for `AAB`
+
+Two residual functions: `$` has read nothing, `$$` has read one `A`. The pattern
+is not a run-time value any more: no call passes a pattern character, so no
+residual function holds the pair (pattern, string) on which the source matcher
+restarts. On `A^n B` both programs are linear; the residual one takes 74 steps
+per character against 377. On a mismatch after `AA` the residual program calls
+`$$` on a rebuilt cell and compares that character with `A` once more: positive
+information only, as in `Positive.lean`. -/
+#guard (residualOf Turchin.naive Turchin.matchAAB).any fun r =>
+  r.1.length == 2 && closed r &&
+  (bodies r).all fun b => (callArgs b).all fun a => !(syms a).contains "A" && !(syms a).contains "B"
+#guard slopes (fun n => runOf Turchin.naive Turchin.matchAAB [("s", run "A" n ["B"])]) == some (3770, 740)
+#guard compareRun Turchin.naive Turchin.matchAAB (one "s" (words 6))
+
+/-! ### Double append
+
+The source walks `xs` twice (82 steps per element of `xs`, twice the 41 per
+element of `ys`). The residual function `$` walks `xs` once, 44 steps per
+element against 37 per element of `ys`, and no result of a residual call is an
+argument of another call: there is no intermediate list. -/
+#guard (residualOf Turchin.lists Turchin.appApp).any fun r =>
+  r.1.length == 2 && closed r &&
+  (bodies r).all fun b => (callArgs b).all fun a => (varsAcc a []).all (!(callResults b).contains ·)
+#guard slopes (fun n => runOf Turchin.lists Turchin.appApp
+  [("xs", run "A" n []), ("ys", run "B" 3 []), ("zs", run "A" 3 [])]) == some (820, 440)
+#guard slopes (fun n => runOf Turchin.lists Turchin.appApp
+  [("xs", run "A" 3 []), ("ys", run "B" n []), ("zs", run "A" 3 [])]) == some (410, 370)
+#guard compareRun Turchin.lists Turchin.appApp ((words 2).flatMap fun x =>
+  (words 2).flatMap fun y => (words 2).map fun z => [("xs",x),("ys",y),("zs",z)])
+
+/-! ### Reverse with an accumulator
+
+`rev(xs', Cons(x, Nil))` has `rev(xs, Nil)` embedded field by field, the
+whistle blows and the later configuration is generalised to `rev(a, b)`: the
+one residual function has two parameters where the goal has one variable. -/
+#guard (residualOf Turchin.lists Turchin.revNil).any fun r =>
+  closed r && r.1.map (fun (_,b) => (callArgs b).map fun a => (varsAcc a []).length) == [[2]]
+#guard slopes (fun n => runOf Turchin.lists Turchin.revNil [("xs", run "A" n [])]) == some (410, 350)
+#guard compareRun Turchin.lists Turchin.revNil (one "xs" (words 5))
+
+/-! ### The interpreter on `x + (x + 1)`
+
+No residual function is `int` (all calls are to residual functions), and the
+constructors of the interpreted program are gone. -/
+#guard (residualOf Turchin.interp (Turchin.call "int" [Turchin.src, Turchin.v "x"])).any fun r =>
+  closed r && (bodies r).all fun b => ["Add","Lit","X"].all (!(syms b).contains ·)
+#guard compareRun Turchin.interp (Turchin.call "int" [Turchin.src,Turchin.v "x"])
+  (one "x" ((List.range 8).map numeral))
+
+/-! ### The forced walker
+
+The residual program is the automaton written out: no function, no call, no
+list of visited states. -/
+#guard (residualOf Turchin.walkerForced Turchin.walkL0).any fun r =>
+  r.1.isEmpty && (calls r.2).isEmpty && !(syms r.2).contains "Cons"
+#guard compareRun Turchin.walkerForced Turchin.walkL0 (one "i" (words 6))
+
+def second := scC 3000000 scCCore compilerGoal
+
+#eval second.map fun (q,t) => (size t, q.length, q.map fun (_,b) => size b)
+
+private def compileAndRun (residual : Prog × Term) (source : Turchin.Tm) : Bool := Id.run do
+  let some ast := passive source | return false
+  let (q,r) := residual
+  let some (cell modCode output) := eval 4000000 q r (bind (atom "src") ast unit)
+    | return false
+  let some (_,direct) := unfoldC 200000 interpC (fromSGJ (Turchin.call "int" [source,Turchin.v "x"]))
+    | return false
+  if modCode != quoteC (table interpC) || output != quoteC direct then return false
+  let some emitted := unquoteC output | return false
+  return (List.range 5).all fun n => Id.run do
+    let x := numeral n
+    let some arg := passive x | return false
+    let some expected := (Turchin.eval 10000 Turchin.interp (Turchin.call "int" [source,x])).bind passive
+      | return false
+    return eval 100000 (link interpC emitted) emitted (bind (atom "x") arg unit) == some expected
+
+private def projectionsWork : Bool := Id.run do
+  let some result := second | return false
+  return [Turchin.atom "X", .app (.con "Lit") [numeral 3], Turchin.src,
+    .app (.con "Add") [Turchin.src,Turchin.src]].all (compileAndRun result)
+
+#eval projectionsWork
 
 -- Positive information is observable in the emitted syntax.
 #guard (scC 100 [] (branch (eq (v "x") (atom "A")) (v "x") (v "z"))).map Prod.snd ==
