@@ -1,6 +1,8 @@
 import Turchin.Wqo
 import Turchin.Drive
 import Turchin.Shapes
+import Turchin.PostPass
+import Turchin.Open
 
 /-! The ranked signature of a run, and termination control for positive driving. -/
 namespace Turchin.Termination
@@ -344,6 +346,20 @@ theorem generated_over (h : Generated p root t) : InRankedSig (progSig p ++ tmSi
   | generalize _ _ ha hb => exact (msg_over ha hb).1
   | actual _ _ mem ha hb => exact (msg_over ha hb).2.1 _ mem
 
+theorem generated_heads (h : Generated p root t) :
+    InSig ((progSig p ++ tmSig root).map Prod.fst) t := by
+  have ok := generated_over h
+  clear h
+  induction ok with
+  | var => exact .var
+  | app mem _ ih => exact .app (List.mem_map.mpr ⟨_,mem,rfl⟩) ih
+
+/-- The Boolean used by the existing drivers finds a good pair along every infinite
+sequence of configurations generated from a single input, for arbitrary arities in that input. -/
+theorem generated_good (f : Nat → Tm) (h : ∀ i, Generated p root (f i)) :
+    ∃ i j, i < j ∧ embed (f i) (f j) = true :=
+  embed_wqo_on_ranked_sig (progSig p ++ tmSig root) (fun i => ⟨f i,generated_over (h i)⟩)
+
 /-! A branch can extend its history only while it has avoided a good pair.
 Global pushes reset the transient prefix. At a fixed history, recursive cuts
 and rollback retries must strictly lower the term rank. -/
@@ -384,13 +400,168 @@ def nonVars : Tm → Nat
   | .var _ => 0
   | .app _ as => 1 + (as.map nonVars).sum
 
-def occurrences : Tm → Nat
-  | .var _ => 1
-  | .app _ as => (as.map occurrences).sum
+/-- Count application nodes first, then repeated variable occurrences. -/
+def termRank (t : Tm) : Nat × Nat := (nonVars t,t.vars.length - t.vars.eraseDups.length)
 
-def termRank (t : Tm) : Nat × Nat := (nonVars t, occurrences t - t.fv.length)
+abbrev RankLt := Prod.Lex (fun a b : Nat => a < b) (fun a b : Nat => a < b)
 
-private abbrev RankLt := Prod.Lex (fun a b : Nat => a < b) (fun a b : Nat => a < b)
+private def Consistent (s σ : Subst) := ∀ x u, s.lookup x = some u → u = (v x).subst σ
+
+mutual
+  private theorem match_instance (t : Tm) (h : Consistent s σ) :
+      ∃ out, matchTm t (t.subst σ) s = some out ∧ Consistent out σ := by
+    cases t with
+    | var x =>
+      cases eqn : s.lookup x with
+      | none =>
+        refine ⟨(x,(v x).subst σ) :: s,by simp [matchTm,eqn,v],?_⟩
+        intro y u hu
+        by_cases he : y = x
+        · subst y; simpa [List.lookup] using hu.symm
+        · exact h _ _ (by simpa [List.lookup,beq_eq_false_iff_ne.mpr he] using hu)
+      | some u =>
+        exact ⟨s,by simp [matchTm,eqn,h _ _ eqn,v],h⟩
+    | app hd as => simpa [Tm.subst,matchTm,PostPass.head_beq_refl] using match_args_instance as h
+  private theorem match_args_instance (as : List Tm) (h : Consistent s σ) :
+      ∃ out, matchList as (Tm.substList σ as) s = some out ∧ Consistent out σ := by
+    cases as with
+    | nil => exact ⟨s,rfl,h⟩
+    | cons a as =>
+      obtain ⟨s',eqn,h'⟩ := match_instance a h
+      simpa [Tm.substList,matchList,eqn] using match_args_instance as h'
+end
+
+/-- If the right witness reconstructs the descendant, a failed match rules out
+*every* substitution back from the ancestor to the generalisation, including renamings. -/
+theorem not_renaming_of_matchTm_none (fail : matchTm a b [] = none) (right : g.subst θ = b) :
+    ∀ ρ, a.subst ρ ≠ g := by
+  rintro ρ rfl
+  rw [PostPass.subst_subst] at right
+  obtain ⟨s,eqn,_⟩ := match_instance a (σ := _) (s := []) (by simp [Consistent,List.lookup])
+  rw [right,fail] at eqn
+  contradiction
+
+private def extra (σ : Subst) (x : String) := nonVars ((v x).subst σ)
+
+mutual
+  private theorem nonVars_subst (σ : Subst) (t : Tm) :
+      nonVars (t.subst σ) = nonVars t + (t.vars.map (extra σ)).sum := by
+    cases t with
+    | var x => simp [Tm.vars,nonVars,extra,v]
+    | app h as => simp [Tm.subst,nonVars,Tm.vars,nonVars_args σ as,Nat.add_assoc]
+  private theorem nonVars_args (σ : Subst) (as : List Tm) :
+      ((Tm.substList σ as).map nonVars).sum =
+        (as.map nonVars).sum + ((Tm.varsArgs as).map (extra σ)).sum := by
+    cases as with
+    | nil => rfl
+    | cons a as =>
+      simp [Tm.substList,Tm.varsArgs,List.sum_append,nonVars_subst σ a,nonVars_args σ as]
+      omega
+end
+
+private def varName : Tm → String
+  | .var x => x
+  | .app .. => ""
+
+private theorem flat_of_zero (t : Tm) (h : nonVars t = 0) : t = v (varName t) := by
+  cases t
+  · rfl
+  · simp [nonVars] at h
+
+mutual
+  private theorem vars_subst_flat (t : Tm) (flat : ∀ x ∈ t.vars, (v x).subst σ = v (f x)) :
+      (t.subst σ).vars = t.vars.map f := by
+    cases t with
+    | var x => exact congrArg Tm.vars (flat x (by simp [Tm.vars]))
+    | app h as => exact args_subst_flat as flat
+  private theorem args_subst_flat (as : List Tm) (flat : ∀ x ∈ Tm.varsArgs as, (v x).subst σ = v (f x)) :
+      Tm.varsArgs (Tm.substList σ as) = (Tm.varsArgs as).map f := by
+    cases as with
+    | nil => rfl
+    | cons a as =>
+      simp only [Tm.varsArgs,Tm.substList,List.map_append]
+      rw [vars_subst_flat a (fun x hx => flat _ (List.mem_append_left _ hx)),
+          args_subst_flat as (fun x hx => flat _ (List.mem_append_right _ hx))]
+end
+
+mutual
+  private theorem restore (t : Tm) (inv : ∀ x ∈ t.vars, ((v x).subst σ).subst ρ = v x) :
+      (t.subst σ).subst ρ = t := by
+    cases t with
+    | var x => exact inv x (by simp [Tm.vars])
+    | app h as => exact congrArg (Tm.app h) (restoreArgs as inv)
+  private theorem restoreArgs (as : List Tm) (inv : ∀ x ∈ Tm.varsArgs as, ((v x).subst σ).subst ρ = v x) :
+      Tm.substList ρ (Tm.substList σ as) = as := by
+    cases as with
+    | nil => rfl
+    | cons a as =>
+      simp only [Tm.substList]
+      rw [restore a (fun _ hx => inv _ (List.mem_append_left _ hx)),
+          restoreArgs as (fun _ hx => inv _ (List.mem_append_right _ hx))]
+end
+
+private theorem inverse_lookup (f : String → String) (ks : List String) (hx : x ∈ ks)
+    (inj : ∀ z ∈ ks, f x = f z → z = x) :
+    (ks.map (fun y => (f y,v y))).lookup (f x) = some (v x) := by
+  induction ks with
+  | nil => contradiction
+  | cons a as ih =>
+    by_cases eqn : f x = f a
+    · rw [inj a (.head _) eqn]; simp
+    · have ne : x ≠ a := fun h => eqn (congrArg f h)
+      simp [List.lookup,beq_eq_false_iff_ne.mpr eqn,ih ((List.mem_cons.mp hx).resolve_left ne) (fun _ h => inj _ (.tail _ h))]
+
+/-- If two different source variables have the same image, removing one of them
+still covers every image, so the number of distinct names strictly decreases. -/
+private theorem injective_of_count (xs : List String) (f : String → String)
+    (count : xs.eraseDups.length ≤ (xs.map f).eraseDups.length)
+    (hx : x ∈ xs) (hy : y ∈ xs) (eqn : f x = f y) : y = x := by
+  apply Classical.byContradiction
+  intro ne
+  let ks := xs.eraseDups
+  have sub : (xs.map f).eraseDups ⊆ (ks.erase x).map f := by
+    intro z hz
+    obtain ⟨a,ha,rfl⟩ := List.mem_map.mp (List.mem_eraseDups.mp hz)
+    by_cases e : a = x
+    · subst a
+      exact List.mem_map.mpr ⟨y,(List.mem_erase_of_ne ne).mpr (List.mem_eraseDups.mpr hy),eqn.symm⟩
+    · exact List.mem_map.mpr ⟨a,(List.mem_erase_of_ne e).mpr (List.mem_eraseDups.mpr ha),rfl⟩
+  have bound := (PostPass.eraseDups_nodup _).length_le_of_subset sub
+  have pos := List.length_pos_of_mem (List.mem_eraseDups.mpr hx)
+  simp only [ks,List.length_map,List.length_erase,List.mem_eraseDups.mpr hx,ite_true] at bound
+  omega
+
+/-- Strict generalisation with executable reconstruction witnesses. No assumption on
+the embedding or the way the generalisation was obtained is needed. -/
+theorem strict_generalization (left : g.subst σ = a) (right : g.subst θ = b)
+    (fail : matchTm a b [] = none) : RankLt (termRank g) (termRank a) := by
+  subst a
+  have nodes := nonVars_subst σ g
+  by_cases lt : nonVars g < nonVars (g.subst σ)
+  · exact .left _ _ lt
+  have eqn : nonVars (g.subst σ) = nonVars g := by omega
+  let f x := varName ((v x).subst σ)
+  have flat (x) (hx : x ∈ g.vars) : (v x).subst σ = v (f x) :=
+    flat_of_zero _ ((List.sum_eq_zero_iff_forall_eq_nat.mp (by omega : (g.vars.map (extra σ)).sum = 0))
+      _ (List.mem_map.mpr ⟨x,hx,rfl⟩))
+  have names := vars_subst_flat g flat
+  rw [RankLt,Prod.lex_def]
+  refine Or.inr ⟨eqn.symm,?_⟩
+  change g.vars.length - g.vars.eraseDups.length < (g.subst σ).vars.length - (g.subst σ).vars.eraseDups.length
+  rw [names,List.length_map]
+  apply Classical.byContradiction
+  intro le
+  have bound := (PostPass.eraseDups_nodup g.vars).length_le_of_subset
+    (show g.vars.eraseDups ⊆ g.vars from fun _ h => List.mem_eraseDups.mp h)
+  have count : g.vars.eraseDups.length ≤ (g.vars.map f).eraseDups.length := by omega
+  let ρ := g.vars.map (fun x => (f x,v x))
+  apply not_renaming_of_matchTm_none fail right ρ
+  apply restore
+  intro x hx
+  rw [flat x hx]
+  change ((g.vars.map (fun x => (f x,v x))).lookup (f x)).getD _ = _
+  rw [inverse_lookup f g.vars hx (fun _ hy eqn => injective_of_count _ _ count hx hy eqn)]
+  rfl
 
 private def globals (hist : List Entry) := hist.filter (·.global)
 private def transients (hist : List Entry) := hist.takeWhile (!·.global)
@@ -473,8 +644,10 @@ private theorem Calls.adequate (x : Calls κ A α) (ans : ∀ k, A k) (clock : N
 
 private structure Rollback (L : Signature) (hist : List Entry) where
   target : Nat
-  present : target ∈ hist.map (·.id)
+  source : Tm
+  present : (target,source) ∈ hist.map (fun e => (e.id,e.term))
   g : Tm
+  progress : RankLt (termRank g) (termRank source)
   actuals : Subst
   fresh : Nat
   gOk : InRankedSig L g
@@ -512,19 +685,35 @@ private def push (q : Job L) (e : Entry) (src : e.term = q.t)
   request q _ t (fun a ha => (List.mem_cons.mp ha).elim (fun h => h ▸ src ▸ q.termOk) (q.histOk a))
     ok (fun _ => push_less rfl src no)
 
-private def catchAt (q : Job L) (e : Entry) (run : Work q (e :: q.hist) Tm) : Work q q.hist Tm :=
+/-- A guard is compiled in the parent history. A rollback it requests is still
+addressed to an ancestor when observed inside the branch's handler. -/
+private def inBranch (e : Entry) (action : Work q q.hist α) : Work q (e :: q.hist) α :=
+  fun st => ExceptT.mk do
+    match ← (action st).run with
+    | .ok r => return .ok r
+    | .error back => return .error {back with present := .tail _ back.present}
+
+private def catchAt (q : Job L) (e : Entry) (source : e.term = q.t) (run : Work q (e :: q.hist) Tm) : Work q q.hist Tm :=
   fun st => ExceptT.mk do
     match ← (run st).run with
     | .ok r => return .ok r
     | .error back =>
-      if eqn : back.target = e.id then
+      if hit : back.target == e.id && back.source == e.term then
         let restart : Work q q.hist Tm := do
-          let r ← retry q _ back.gOk
+          have same := (beq_iff_eq.mp (Bool.and_eq_true_iff.mp hit).2).trans source
+          let r ← request q q.hist back.g q.histOk back.gOk
+            (fun _ => retry_less rfl (same ▸ back.progress))
           let actuals ← back.actuals.attach.mapM fun a => do
             return (a.val.1, ← retry q _ (back.actualsOk _ a.property))
           return r.subst actuals
         (restart {st with fresh := back.fresh}).run
-      else return .error {back with present := (List.mem_cons.mp back.present).resolve_left eqn}
+      else
+        have miss : (back.target,back.source) ≠ (e.id,e.term) := by
+          rintro eqn
+          have h1 := congrArg Prod.fst eqn
+          have h2 := congrArg Prod.snd eqn
+          exact hit (by simp [show back.target = e.id from h1,show back.source = e.term from h2])
+        return .error {back with present := (List.mem_cons.mp back.present).resolve_left miss}
 
 private def emitRule (r : Rule) : Work q hist Unit := modify fun s => {s with defs := r :: s.defs}
 
@@ -541,6 +730,14 @@ private def liveStep : Step → Bool
 private def globalStep : Step → Bool
   | .caseVar .. | .ifEq .. => true
   | _ => false
+
+private theorem global_match_failed (miss : findFold hist t true = none)
+    (he : e ∈ globals hist) : matchTm e.term t [] = none := by
+  obtain ⟨mem,hg⟩ := List.mem_filter.mp he
+  have unavailable := List.findSome?_eq_none_iff.mp miss e mem
+  cases hm : matchTm e.term t [] with
+  | none => rfl
+  | some σ => simp [hm,hg] at unavailable
 
 private def node (p : Prog) (hp : ProgramOver L p) (q : Job L) : Work q q.hist Tm := do
   match root : q.t with
@@ -560,62 +757,64 @@ private def node (p : Prog) (hp : ProgramOver L p) (q : Job L) : Work q q.hist T
       modify fun st => {st with used := e.id :: st.used}
       let args ← e.params.mapM (fun x => retry q _ (lookup_over bindings x))
       return call e.fname args
-    let candidates := if global then globals q.hist else transients q.hist
-    let whistle := candidates.find? (fun e => embed e.term q.t)
-    if found : whistle.isSome then
-      let a := whistle.get found
-      if !global then return ← splitNode q root
-      have amem : a ∈ candidates := List.get_find?_mem found
-      have mem : a ∈ q.hist := by
-        dsimp [candidates] at amem
-        split at amem
-        · exact (List.mem_filter.mp amem).1
-        · exact List.takeWhile_subset _ amem
-      let n := (← get).fresh
-      let gen := msg a.term q.t n
-      let g := gen.1
-      let θa := gen.2.1
-      let θb := gen.2.2.1
-      let n' := gen.2.2.2
-      if !isVar g && decide (RankLt (termRank g) (termRank a.term)) &&
-          (g.subst θa == a.term) && (g.subst θb == q.t) then
-        have gs := msg_over (n := n) (q.histOk _ mem) q.termOk
-        throw ⟨a.id,List.mem_map.mpr ⟨_,mem,rfl⟩,g,θa,n',gs.1,gs.2.1⟩
-      return ← splitNode q root
     else
-      have avoids : Avoids (candidates.map (·.term)) q.t := by
-        intro t mem ht
-        obtain ⟨e,he,rfl⟩ := List.mem_map.mp mem
-        have hn : whistle = none := Option.not_isSome_iff_eq_none.mp found
-        exact List.find?_eq_none.mp hn e he ht
-      let id ← fresh
-      let xs := q.t.fv
-      match hs : s with
-      | .transient t =>
-        let e : Entry := ⟨id,q.t,s!"_f{id}",xs,false⟩
-        have no := (show Avoids ((transients q.hist).map (·.term)) q.t by simpa [candidates,global,hs,globalStep] using avoids)
-        have stepOk := Eq.mp (congrArg (StepOver L) hs) ok
-        catchAt q e do emitFn e (← push q e rfl no t stepOk)
-      | .ifEq x b th el =>
-        let e : Entry := ⟨id,q.t,s!"_f{id}",xs,true⟩
-        have no := (show Avoids ((globals q.hist).map (·.term)) q.t by simpa [candidates,global,hs,globalStep] using avoids)
-        have stepOk := Eq.mp (congrArg (StepOver L) hs) ok
-        -- This guard remains underneath its lazy source test. It may refer to source rules.
-        catchAt q e do
-          let t ← push q e rfl no th stepOk.2.1
-          let f ← push q e rfl no el stepOk.2.2
-          emitFn e (.app .ifEq [.var x,b,t,f])
-      | .caseVar x alts =>
-        let others := xs.filter (· != x)
-        let e : Entry := ⟨id,q.t,s!"_g{id}",x :: others,true⟩
-        have no := (show Avoids ((globals q.hist).map (·.term)) q.t by simpa [candidates,global,hs,globalStep] using avoids)
-        have stepOk := Eq.mp (congrArg (StepOver L) hs) ok
-        catchAt q e do
-          for a in alts.attach do
-            let body ← push q e rfl no a.val.2.2 (stepOk _ a.property).2
-            emitRule ⟨e.fname,some (a.val.1,a.val.2.1),others,body⟩
-          return call e.fname (e.params.map .var)
-      | _ => return q.t
+      let candidates := if global then globals q.hist else transients q.hist
+      let whistle := candidates.find? (fun e => embed e.term q.t)
+      if found : whistle.isSome then
+        let a := whistle.get found
+        if hg : global then
+          have amem : a ∈ globals q.hist := by
+            have hm : a ∈ candidates := List.get_find?_mem found
+            simpa [candidates,hg] using hm
+          have mem := (List.mem_filter.mp amem).1
+          let n := (← get).fresh
+          let gen := msg a.term q.t n
+          let g := gen.1
+          let θa := gen.2.1
+          let θb := gen.2.2.1
+          if valid : !isVar g && (g.subst θa == a.term) && (g.subst θb == q.t) then
+            have missing : findFold q.hist q.t true = none := by
+              rw [← hg]; exact Option.not_isSome_iff_eq_none.mp eqn
+            have tests := Bool.and_eq_true_iff.mp valid
+            have progress := strict_generalization (beq_iff_eq.mp (Bool.and_eq_true_iff.mp tests.1).2)
+              (beq_iff_eq.mp tests.2) (global_match_failed missing amem)
+            have gs := msg_over (n := n) (q.histOk _ mem) q.termOk
+            throw ⟨a.id,a.term,List.mem_map.mpr ⟨a,mem,rfl⟩,g,progress,θa,gen.2.2.2,gs.1,gs.2.1⟩
+        return ← splitNode q root
+      else
+        have avoids : Avoids (candidates.map (·.term)) q.t := by
+          intro t mem ht
+          obtain ⟨e,he,rfl⟩ := List.mem_map.mp mem
+          have hn : whistle = none := Option.not_isSome_iff_eq_none.mp found
+          exact List.find?_eq_none.mp hn e he ht
+        let id ← fresh
+        let xs := q.t.fv
+        match hs : s with
+        | .transient t =>
+          let e : Entry := ⟨id,q.t,s!"_f{id}",xs,false⟩
+          have no := (show Avoids ((transients q.hist).map (·.term)) q.t by simpa [candidates,global,hs,globalStep] using avoids)
+          have stepOk := Eq.mp (congrArg (StepOver L) hs) ok
+          catchAt q e rfl do emitFn e (← push q e rfl no t stepOk)
+        | .ifEq x b th el =>
+          let e : Entry := ⟨id,q.t,s!"_f{id}",xs,true⟩
+          have no := (show Avoids ((globals q.hist).map (·.term)) q.t by simpa [candidates,global,hs,globalStep] using avoids)
+          have stepOk := Eq.mp (congrArg (StepOver L) hs) ok
+          catchAt q e rfl do
+            let t ← push q e rfl no th stepOk.2.1
+            let f ← push q e rfl no el stepOk.2.2
+            let guard ← if isCall b then inBranch e (retry q b stepOk.1) else pure b
+            emitFn e (.app .ifEq [.var x,guard,t,f])
+        | .caseVar x alts =>
+          let others := xs.filter (· != x)
+          let e : Entry := ⟨id,q.t,s!"_g{id}",x :: others,true⟩
+          have no := (show Avoids ((globals q.hist).map (·.term)) q.t by simpa [candidates,global,hs,globalStep] using avoids)
+          have stepOk := Eq.mp (congrArg (StepOver L) hs) ok
+          catchAt q e rfl do
+            for a in alts.attach do
+              let body ← push q e rfl no a.val.2.2 (stepOk _ a.property).2
+              emitRule ⟨e.fname,some (a.val.1,a.val.2.1),others,body⟩
+            return call e.fname (e.params.map .var)
+        | _ => return q.t
 
 
 private instance : WellFoundedRelation (Job L) := ⟨Less L,less_wf L⟩
@@ -675,6 +874,75 @@ theorem scTotal_fuel_exists (p : Prog) (t : Tm) (_ : WellFormed p) :
   obtain ⟨n,h⟩ := scTotal_eventually p t
   exact ⟨n,_,h n (Nat.le_refl _)⟩
 
+/-! The reference driver has an infinite purely transient run even on closed input. -/
+namespace Original
+
+def growing : Prog :=
+  [⟨"f",none,["x"],call "f" [.app (.con "S") [v "x"]]⟩]
+private def unary : Nat → Tm
+  | 0 => atom "Z"
+  | n+1 => .app (.con "S") [unary n]
+
+private theorem miss_unary (m n : Nat) (lt : m < n) (σ : Subst) :
+    matchTm (unary m) (unary n) σ = none := by
+  induction m generalizing n with
+  | zero => cases n <;> first | omega | rfl
+  | succ m ih =>
+    cases n with
+    | zero => omega
+    | succ n => simp [unary,matchTm,matchList,reduceBEq,ih n (by omega)]
+
+private def config (n : Nat) := call "f" [unary n]
+
+private theorem failure (fuel depth : Nat) (hist : List Entry) (st : St)
+    (older : ∀ e ∈ hist, ∃ m < depth, e.term = config m) :
+    (sc growing fuel hist (config depth)).run st = .error .fuel := by
+  induction fuel generalizing depth hist st with
+  | zero => rfl
+  | succ n ih =>
+    have miss : findFold hist (config depth) false = none := by
+      apply List.findSome?_eq_none_iff.mpr
+      intro e he
+      obtain ⟨m,lt,eqn⟩ := older e he
+      simp [eqn,config,call,matchTm,matchList,reduceBEq,miss_unary m depth lt]
+    have hd : driveWith st.dynamicTests growing st.fresh (config depth).size (config depth) =
+        .transient (config (depth+1)) := by
+      change driveWith _ _ _ (1 + _) _ = _
+      rw [Nat.add_comm]
+      rfl
+    let id := st.fresh+1
+    let e : Entry := ⟨id,config depth,s!"_f{id}",(config depth).fv,false⟩
+    have next := ih (depth+1) (e :: hist) {st with fresh := st.fresh+2} (by
+      intro a ha
+      rcases List.mem_cons.mp ha with rfl | ha
+      · exact ⟨depth,by omega,rfl⟩
+      · obtain ⟨m,hm,et⟩ := older a ha
+        exact ⟨m,by omega,et⟩)
+    unfold config call at hd miss ⊢
+    rw [sc]
+    simp only [StateT.run,bind,StateT.bind,pure,freshNat,modifyGet,MonadStateOf.modifyGet,
+      StateT.modifyGet,get,getThe,MonadStateOf.get,StateT.get,Except.bind,Except.pure,hd,miss]
+    change (Except.tryCatch (Except.bind ((sc growing n (e :: hist) (config (depth+1))).run
+      {st with fresh := st.fresh+2}) _) _) = _
+    rw [next]
+    rfl
+    simp
+
+theorem wellFormed : WellFormed growing := by
+  simp [WellFormed,growing,v,call,Tm.fv,Tm.fvAcc,Tm.fvAccList]
+
+theorem positive_every_fuel_fails (fuel : Nat) :
+    supercompile fuel growing (call "f" [atom "Z"]) = none := by
+  have h := failure fuel 0 [] {} (by simp)
+  change supercompile fuel growing (config 0) = none
+  simp [supercompile,h]
+
+#print axioms positive_every_fuel_fails
+end Original
+
+#print axioms not_renaming_of_matchTm_none
+#print axioms strict_generalization
+#print axioms generated_good
 #print axioms generated_over
 #print axioms scTotal
 #print axioms scTotal_eventually
