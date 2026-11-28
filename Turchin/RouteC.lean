@@ -408,6 +408,8 @@ inductive Outcome where
   when unused without changing where the residual program fails. -/
   | bind (x : String) (rhs : Term) (spare : Bool) (s : State)
   | branch (test : Term) (hit miss : State)
+  /-- An expression that fails whenever it is evaluated: nothing follows it. -/
+  | stuck (e : Term)
   deriving Inhabited
 
 def deferred (s : State) (t : Term) : Option String :=
@@ -467,7 +469,7 @@ partial def advance (p : Term) (s : State) : Machine Outcome := do
     | op 0 "let" (cell (data (.sym x)) (cell rhs body)) =>
       push rhs (frame "let" (cell (atom x) body) (trim ((fv0 body).filter (· != x)) env))
     | op 0 "call" (cell (data (.sym f)) a) => push a (frame "call" (atom f) unit)
-    | e => return emit s e
+    | e => return .stuck e
   | none =>
     let val := s.ctl
     match s.k with
@@ -511,7 +513,7 @@ partial def advance (p : Term) (s : State) : Machine Outcome := do
         | some x =>
           match runPrim g x with
           | some y => ret (lit y)
-          | none => return emit s' (prim g val)
+          | none => return .stuck (prim g val)
         | none =>
           match g, val with
           | "left", cell l _ => ret l
@@ -675,6 +677,7 @@ partial def runState (p : Term) (hist : List Node) (s : State) : G Term := do
 
 partial def finish (p : Term) (hist : List Node) : Outcome → G Term
   | .done s => settle p hist s
+  | .stuck e => return e
   | .call f arg s => runCall p hist f arg s
   | .branch t hit miss => return branch t (← runState p hist hit) (← runState p hist miss)
   | .bind x rhs spare s => do
@@ -725,7 +728,7 @@ partial def runCall (p : Term) (hist : List Node) (f : String) (arg : Term) (s :
   let out ← advance p { s with ctl := body, env := some (bind (atom "arg") arg unit), memo := [] }
   match out with
   | .call f' arg' s' => runCall p hist f' arg' s'
-  | .done _ => finish p hist out
+  | .done _ | .stuck _ => finish p hist out
   | _ =>
     let (key, bound) := mkKey f arg s
     if let some (n, args) := hist.findSome? fun n => (foldTo n key bound).map (n, ·) then
@@ -1090,22 +1093,25 @@ private def numeral : Nat → Turchin.Tm
   | 0 => Turchin.atom "Z"
   | n+1 => .app (.con "S") [numeral n]
 
+def nm (x : String) : String :=
+  if x.startsWith "$" && x.all (· == '$') then s!"${x.length}" else x
+
 partial def pp : Term → String
   | data (.sym s) => s
   | data (.cell a b) => s!"({pp (data a)} . {pp (data b)})"
-  | var 0 x => x
+  | var 0 x => nm x
   | var d x => s!"{x}^{d}"
   | cell a b => s!"<{pp a}, {pp b}>"
-  | op 0 "let" (cell (data (.sym x)) (cell rhs body)) => s!"let {x} = {pp rhs};\n {pp body}"
+  | op 0 "let" (cell (data (.sym x)) (cell rhs body)) => s!"let {nm x} = {pp rhs};\n {pp body}"
   | op 0 "if" (cell t (cell l r)) => s!"if {pp t} [{pp l}] else [{pp r}]"
-  | op 0 "call" (cell (data (.sym f)) a) => s!"{f}({pp a})"
+  | op 0 "call" (cell (data (.sym f)) a) => s!"{nm f}({pp a})"
   | op 0 "prim" (cell (data (.sym f)) a) => s!"{f}!{pp a}"
   | op d k a => s!"{k}^{d}[{pp a}]"
 
 def showC (r : Option (Prog × Term)) : String :=
   match r with
   | none => "out of budget"
-  | some (q,t) => "\n".intercalate ((q.map fun (f,b) => s!"{f} := {pp b}") ++ ["MAIN " ++ pp t])
+  | some (q,t) => "\n".intercalate ((q.map fun (f,b) => s!"{nm f} := {pp b}") ++ ["MAIN " ++ pp t])
 
 #eval IO.println (showC (scC 200000 (port Turchin.naive) (fromSGJ Turchin.matchAAB)))
 #eval IO.println (showC (scC 200000 (port Turchin.lists) (fromSGJ Turchin.appApp)))
