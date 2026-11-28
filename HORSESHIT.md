@@ -15,8 +15,10 @@ Every claim below points to a file and a measurement or theorem in this reposito
   of `g` to emit `if x = A then Y else N`, which `checkGraph` rejects at **every** fuel and hint set
   because `g` vanishes at the unpaid root before any static contraction occurs.
 - `Completeness.hoist_head` and `guard_preserves` prove that strict-context `ifEq` hoisting is
-  exact (same contraction count), so adding `hoist_head` into `Check.lean` is the exact missing step
-  between translation validation and universal `PreservesFixed` / `scTotal` soundness.
+  exact (same contraction count), so `hoist_head` would close that one rejected
+  run. What is missing is `CheckerCovers` for a sound checker, or `PreservesFixed` directly, and
+  separately `ScTotalPreserves`; `scTotal` records no node equations, so `checkGraph` cannot be
+  run on it.
 - Because `Positive.lean` has no `let`, `sc`'s rollback handler (`r.subst θ'`) substitutes residual
   terms into call-by-name positions: semantically sound (`Check.lean`), **not** work-preserving.
 
@@ -52,14 +54,12 @@ facts about how it got there (`reviews/wave2-onion-diff.md`):
    `btSlots` history — *without* `templateRules` — outer supercompilation hits `0` whistles in
    `7,135` visits at inner fuel `16` because `int(QStatic(src), x)` eagerly explores exponential
    `Add(Add(...))` branch trees (`add(add(..., tb2), tb1)`) until inner fuel runs out.
-3. **`templateRules` makes `Scp(scBtCore, interp)` terminate in 7 rules by splitting recursive
-   `QStatic` subcalls into holes — losing cross-node constant peeling**:
-   Abstracting `int(a, x)` and `int(b, x)` to holes `SplV_0`, `SplV_1` inside `Add(a, b)` means the
-   generated 7-rule compiler emits `_g55(S(S(Z)), x)` on `Add(Lit(2), X)` (2 runtime steps) instead
-   of peeling `S(S(x))` (`0` runtime steps) as `scCore` and `compilerCore`'s `peelS` do, while
-   emitting only `2` shared target rules instead of `compilerCore`'s `2k` rules on depth-`k` dynamic
-   sums. Getting a generated compiler that *both* terminates via online `msg` generalisation *and*
-   peels `Add(Lit(2), X) ↦ S(S(x))` without `templateRules` remains open.
+3. **`templateRules` was an offline step.** It compiled each clause once with holes. Wave 3
+   removed it: see `reviews/wave3-self-application.md`. The replacement terminates online but
+   loses the same cross-node peeling, needs a shrinking source, and needed a change to the outer
+   supercompiler that the object-language one does not have. Wave 2's "0 whistles in 7,135
+   visits" for the purely online run did not reproduce (rollbacks at visits 6,437, 12,742,
+   19,788).
 
 ## 4. `RouteC.lean` nails $c = 1$ syntax in 15 rules, but its `scC` is not yet a folding supercompiler
 

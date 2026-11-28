@@ -1,0 +1,133 @@
+inner program: 658 rules (653 + bridge), well-formed: true
+first level ok   X: 0 rules, x
+first level ok   Lit3: 0 rules, S(S(S(Z)))
+first level ok   Add(X,X): 2 rules, _g261(x, x)
+first level ok   Add(X,Lit1): 2 rules, _g261(x, S(Z))
+first level ok   Add(Lit2,X): 2 rules, _g261(S(S(Z)), x)
+first level ok   Add(Lit2,Lit3): 2 rules, _g261(S(S(Z)), S(S(S(Z))))
+first level ok   x+(x+1): 4 rules, _g261(x, _g8325(x, S(Z)))
+first level ok   (1+x)+x: 4 rules, _g261(_g4101(S(Z), x), x)
+first level ok   (x+x)+x: 4 rules, _g261(_g4101(x, x), x)
+first level ok   (x+2)+(x+x): 6 rules, _g261(_g4101(x, S(S(Z))), _g8325(x, x))
+ROLLBACK at visit 1138 to node 51: sizes anc 614 cur 1292 msg 10
+    _2275: scCheckLive(stepIsLive(driveGArg1(viewExpr(src), (QVar(Sym(x)) : Nil), Sym(int), (QRule(Sym(int), Some(Pair(Sym(Lit), (Sym(n) : Nil))), (Sym(x) : Nil), QVar(Sym(n))) : (QRule(Sym(int), Some(Pair(Sym(X…
+      vs scCatch(scFinishF(btReturn(spSubK(scCheckLive(stepIsLive(driveGArg1(viewExpr(_50.1), (QVar(Sym(x)) : Nil), Sym(int), (QRule(Sym(int), Some(Pair(Sym(Lit), (Sym(n) : Nil))), (Sym(x) : Nil), QVar(Sym(n))…
+ROLLBACK at visit 1165 to node 2299: sizes anc 15 cur 21 msg 9
+    _2325: appendList(relDefs(_2286.1, B1(B1(BZ))), Nil)
+      vs consList(appendList(relDefs(_2298.1, B1(B1(BZ))), Nil), relRule(_2298.0, B1(B1(BZ))))
+ROLLBACK at visit 1178 to node 2327: sizes anc 9 cur 11 msg 9
+    _2348: Nil
+      vs (_2326.0 : Nil)
+    _2347: _2325
+      vs _2326.1
+CUT at visit 1196: size 13 = context 7 + top 7 (ancestor 2371, size 7)
+CUT at visit 2285: size 1283 = context 679 + top 605 (ancestor 2387, size 605)
+CUT at visit 2313: size 1291 = context 687 + top 605 (ancestor 2387, size 605)
+CUT at visit 3950: size 19 = context 10 + top 10 (ancestor 7862, size 10)
+CUT at visit 3958: size 26 = context 9 + top 18 (ancestor 7858, size 18)
+outer (cutmemo): visits 3964 folds 28 splits 0 rollbacks 3 cuts 5 reused 15 maxSize 2569
+generated compiler: 88 rules, entry size 3, well-formed true
+_g2277(_g2387(src))
+where
+_g2277(RFuel) = None
+_g2277(RRollback(_2276.0, _2276.1, _2276.2, _2276.3)) = None
+_g2354(QVar(_2353.0)) = QVar(_2353.0)
+_g2354(QStatic(_2353.0)) = QStatic(_2353.0)
+_g2356(HCon(_2355.0)) = HCon(_2355.0)
+_g2356(HIf) = HIf
+_g2358(Sym(_2357.0)) = Sym(_2357.0)
+_g2358(GenV(_2357.0)) = GenV(_2357.0)
+_g2358(DrvV(_2357.0, _2357.1)) = DrvV(_2357.0, _2357.1)
+_g2358(SplV(_2357.0, _2357.1)) = SplV(_2357.0, _2357.1)
+_g2360(BZ) = B1(B1(BZ))
+_g2360(B1(_2359.0)) = B1(_g2360(_2359.0))
+_g2360(B2(_2359.0)) = B2(_g2360(_2359.0))
+_g2358(FnF(_2357.0)) = FnF(_g2360(_2357.0))
+_g2358(FnG(_2357.0)) = FnG(_g2360(_2357.0))
+_g2356(HFn(_2355.0)) = HFn(_g2358(_2355.0))
+_g2365(Nil) = Nil
+_g2365((_2364.0 : _2364.1)) = (_g2354(_2364.0) : _g2365(_2364.1))
+_g2354(QApp(_2353.0, _2353.1)) = QApp(_g2356(_2353.0), _g2365(_2353.1))
+_g2352(Nil, _2276.0) = Some(Pair(Nil, _g2354(_2276.0)))
+_g2352((_2351.0 : _2351.1), _2276.0) = Some(Pair((_2351.0 : _2351.1), _g2354(_2276.0)))
+_g2350(Nil, _2348, _2276.0) = _g2352(_2348, _2276.0)
+_g2350((_2349.0 : _2349.1), _2348, _2276.0) = _g2350(_2349.1, (_2349.0 : _2348), _2276.0)
+_g2371(Nil) = Nil
+_g2382(QRule(_2381.0, _2381.1, _2381.2, _2381.3)) = QRule(_g2358(_2381.0), _2381.1, _2381.2, _g2354(_2381.3))
+_g2380(Nil, _2370.0) = (_g2382(_2370.0) : Nil)
+_g2380((_2379.0 : _2379.1), _2370.0) = (_g2382(_2370.0) : (_2379.0 : _2379.1))
+_g2371((_2370.0 : _2370.1)) = _g2380(_g2371(_2370.1), _2370.0)
+_g2287(St(_2286.0, _2286.1, _2286.2), _2276.0) = _g2350(_g2371(_2286.1), Nil, _2276.0)
+_g2277(ROk(_2276.0, _2276.1)) = _g2287(_2276.1, _2276.0)
+_g2851(Z) = QApp(HCon(Sym(Z)), Nil)
+_g2851(S(_2850.0)) = QApp(HCon(Sym(S)), (_f2849(_2850.0) : Nil))
+_f2849(_2386.0) = _g2851(_2386.0)
+_g2387(Lit(_2386.0)) = ROk(_f2849(_2386.0), St(B2(B1(B1(BZ))), Nil, Nil))
+_g2387(X) = ROk(QVar(Sym(x)), St(B2(B1(B1(BZ))), Nil, Nil))
+_g4553(RFuel, _2386.0, _2386.1) = RFuel
+_g4553(RRollback(_4552.0, _4552.1, _4552.2, _4552.3), _2386.0, _2386.1) = RFuel
+_g4608(RFuel, _4552.0, _4566.1, _2386.0, _2386.1) = RFuel
+_g4608(RRollback(_4607.0, _4607.1, _4607.2, _4607.3), _4552.0, _4566.1, _2386.0, _2386.1) = RFuel
+_g7766(QVar(_7765.0)) = QVar(_7765.0)
+_g7766(QStatic(_7765.0)) = QStatic(_7765.0)
+_g7768(HCon(_7767.0)) = HCon(_7767.0)
+_g7768(HIf) = HIf
+_g7770(Sym(_7769.0)) = Sym(_7769.0)
+_g7770(GenV(_7769.0)) = GenV(_7769.0)
+_g7770(DrvV(_7769.0, _7769.1)) = DrvV(_7769.0, _7769.1)
+_g7770(SplV(_7769.0, _7769.1)) = SplV(_7769.0, _7769.1)
+_g7772(BZ) = B1(B1(B1(B1(BZ))))
+_g7772(B1(_7771.0)) = B1(_g7772(_7771.0))
+_g7772(B2(_7771.0)) = B2(_g7772(_7771.0))
+_g7770(FnF(_7769.0)) = FnF(_g7772(_7769.0))
+_g7770(FnG(_7769.0)) = FnG(_g7772(_7769.0))
+_g7768(HFn(_7767.0)) = HFn(_g7770(_7767.0))
+_g7777(Nil) = Nil
+_g7777((_7776.0 : _7776.1)) = (_g7766(_7776.0) : _g7777(_7776.1))
+_g7766(QApp(_7765.0, _7765.1)) = QApp(_g7768(_7765.0), _g7777(_7765.1))
+_g7841(QVar(_7840.0)) = QVar(_7840.0)
+_g7841(QStatic(_7840.0)) = QStatic(_7840.0)
+_g7843(HCon(_7842.0)) = HCon(_7842.0)
+_g7843(HIf) = HIf
+_g7845(Sym(_7844.0)) = Sym(_7844.0)
+_g7845(GenV(_7844.0)) = GenV(_7844.0)
+_g7845(DrvV(_7844.0, _7844.1)) = DrvV(_7844.0, _7844.1)
+_g7845(SplV(_7844.0, _7844.1)) = SplV(_7844.0, _7844.1)
+_g7847(BZ) = B1(B2(B1(B1(B1(BZ)))))
+_g7847(B1(_7846.0)) = B1(_g7847(_7846.0))
+_g7847(B2(_7846.0)) = B2(_g7847(_7846.0))
+_g7845(FnF(_7844.0)) = FnF(_g7847(_7844.0))
+_g7845(FnG(_7844.0)) = FnG(_g7847(_7844.0))
+_g7843(HFn(_7842.0)) = HFn(_g7845(_7842.0))
+_g7852(Nil) = Nil
+_g7852((_7851.0 : _7851.1)) = (_g7841(_7851.0) : _g7852(_7851.1))
+_g7841(QApp(_7840.0, _7840.1)) = QApp(_g7843(_7840.0), _g7852(_7840.1))
+_g7862(Nil) = Nil
+_g7873(QRule(_7872.0, _7872.1, _7872.2, _7872.3)) = QRule(_g7845(_7872.0), _7872.1, _7872.2, _g7841(_7872.3))
+_g7871(Nil, _7861.0) = (_g7873(_7861.0) : Nil)
+_g7871((_7870.0 : _7870.1), _7861.0) = (_g7873(_7861.0) : (_7870.0 : _7870.1))
+_g7862((_7861.0 : _7861.1)) = _g7871(_g7862(_7861.1), _7861.0)
+_g7858(Nil, _4566.1) = _g7862(_4566.1)
+_g7885(QRule(_7884.0, _7884.1, _7884.2, _7884.3)) = QRule(_g7770(_7884.0), _7884.1, _7884.2, _g7766(_7884.3))
+_g7883(Nil, _7857.0) = (_g7885(_7857.0) : Nil)
+_g7883((_7882.0 : _7882.1), _7857.0) = (_g7885(_7857.0) : (_7882.0 : _7882.1))
+_g7858((_7857.0 : _7857.1), _4566.1) = _g7883(_g7858(_7857.1, _4566.1), _7857.0)
+_g4622(St(_4621.0, _4621.1, _4621.2), _4607.0, _4552.0, _4566.1, _2386.0, _2386.1) = ROk(QApp(HFn(FnG(B1(B2(B2(B1(B1(B1(BZ)))))))), (_g7766(_4607.0) : (_g7841(_4552.0) : Nil))), St(B2(B1(B1(BZ))), (QRule(FnG(B1(B2(B2(B1(B1(B1(BZ))))))), Some(Pair(Sym(S), (DrvV(B2(B2(B1(B1(B1(BZ))))), BZ) : Nil))), (SplV(B2(B1(B1(B1(BZ)))), BZ) : Nil), QApp(HCon(Sym(S)), (QApp(HFn(FnG(B1(B2(B2(B1(B1(B1(BZ)))))))), (QVar(DrvV(B2(B2(B1(B1(B1(BZ))))), BZ)) : (QVar(SplV(B2(B1(B1(B1(BZ)))), BZ)) : Nil))) : Nil))) : (QRule(FnG(B1(B2(B2(B1(B1(B1(BZ))))))), Some(Pair(Sym(Z), Nil)), (SplV(B2(B1(B1(B1(BZ)))), BZ) : Nil), QVar(SplV(B2(B1(B1(B1(BZ)))), BZ))) : _g7858(_4621.1, _4566.1))), (B1(B2(B2(B1(B1(B1(BZ)))))) : Nil)))
+_g4608(ROk(_4607.0, _4607.1), _4552.0, _4566.1, _2386.0, _2386.1) = _g4622(_4607.1, _4607.0, _4552.0, _4566.1, _2386.0, _2386.1)
+_g4567(St(_4566.0, _4566.1, _4566.2), _4552.0, _2386.0, _2386.1) = _g4608(_g2387(_2386.0), _4552.0, _4566.1, _2386.0, _2386.1)
+_g4553(ROk(_4552.0, _4552.1), _2386.0, _2386.1) = _g4567(_4552.1, _4552.0, _2386.0, _2386.1)
+_g2387(Add(_2386.0, _2386.1)) = _g4553(_g2387(_2386.1), _2386.0, _2386.1)
+second level ok   X: compiler (some 7) unfoldings, inner supercompiler (some 277)
+second level ok   Lit3: compiler (some 29) unfoldings, inner supercompiler (some 301)
+second level ok   Add(X,X): compiler (some 75) unfoldings, inner supercompiler (some 2812)
+second level ok   Add(X,Lit1): compiler (some 91) unfoldings, inner supercompiler (some 2824)
+second level ok   Add(Lit2,X): compiler (some 101) unfoldings, inner supercompiler (some 2837)
+second level ok   Add(Lit2,Lit3): compiler (some 137) unfoldings, inner supercompiler (some 2875)
+second level ok   x+(x+1): compiler (some 241) unfoldings, inner supercompiler (some 5443)
+second level ok   (1+x)+x: compiler (some 237) unfoldings, inner supercompiler (some 5439)
+second level ok   (x+x)+x: compiler (some 215) unfoldings, inner supercompiler (some 5421)
+second level ok   (x+2)+(x+x): compiler (some 395) unfoldings, inner supercompiler (some 8069)
+
+real	0m1.463s
+user	0m0.988s
+sys	0m0.455s
