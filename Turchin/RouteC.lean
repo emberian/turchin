@@ -317,7 +317,7 @@ def unfoldC (budget : Nat) (p : Prog) (e : Term) : Option (Prog × Term) :=
 
 `advance` runs the evaluator of this language as an abstract machine (control,
 environment, stack of frames) on values that may contain residual variables,
-up to the first step that must leave code behind. `driveCall` builds the
+up to the first step that must leave code behind. `runCall` builds the
 process graph over CALL CONFIGURATIONS: a function name, its argument template
 (static parts kept, dynamic parts variables), the stack of frames waiting for
 its result, and the table of calls whose evaluation was postponed. A
@@ -670,19 +670,19 @@ def wrap (bs : List (String × Term)) (body : Term) : Term :=
   bs.foldr (fun (x,r) acc => letE x r acc) body
 
 mutual
-partial def driveState (p : Term) (hist : List Node) (s : State) : G Term := do
+partial def runState (p : Term) (hist : List Node) (s : State) : G Term := do
   finish p hist (← advance p s)
 
 partial def finish (p : Term) (hist : List Node) : Outcome → G Term
   | .done s => settle p hist s
-  | .call f arg s => driveCall p hist f arg s
-  | .branch t hit miss => return branch t (← driveState p hist hit) (← driveState p hist miss)
+  | .call f arg s => runCall p hist f arg s
+  | .branch t hit miss => return branch t (← runState p hist hit) (← runState p hist miss)
   | .bind x rhs spare s => do
     let next ← advance p s
     match next, rhs with
     | .branch (var 0 y) hit miss, op 0 "prim" (cell (data (.sym "eq")) _) =>
       -- Both branches replace the result of a symbol comparison by its value.
-      if x == y then return branch rhs (← driveState p hist hit) (← driveState p hist miss)
+      if x == y then return branch rhs (← runState p hist hit) (← runState p hist miss)
       else return letE x rhs (← finish p hist next)
     | _, _ =>
       let r ← finish p hist next
@@ -712,19 +712,19 @@ partial def forceVar (p : Term) (hist : List Node) (d : String) (s : State) :
     let (cs, s2) ← forceVar p hist d s1
     return (bs ++ cs, s2)
   | none =>
-    let r ← driveCall p hist g vb { s with
+    let r ← runCall p hist g vb { s with
       k := unit, defs := others.filter fun (n,_,_) => inner.contains n }
     return ([(d, r)], { s with defs := others.filter fun (n,_,_) => !inner.contains n })
 
 /-- A call configuration. Unfold it and look ahead: if the machine reaches
 another call or a value without emitting code, this one is transient and is
 not recorded. Otherwise fold, generalise, split or record it, in that order. -/
-partial def driveCall (p : Term) (hist : List Node) (f : String) (arg : Term) (s : State) :
+partial def runCall (p : Term) (hist : List Node) (f : String) (arg : Term) (s : State) :
     G Term := do
   let some body := assoc (atom f) p | failure
   let out ← advance p { s with ctl := body, env := some (bind (atom "arg") arg unit), memo := [] }
   match out with
-  | .call f' arg' s' => driveCall p hist f' arg' s'
+  | .call f' arg' s' => runCall p hist f' arg' s'
   | .done _ => finish p hist out
   | _ =>
     let (key, bound) := mkKey f arg s
@@ -755,7 +755,7 @@ partial def driveCall (p : Term) (hist : List Node) (f : String) (arg : Term) (s
       if real.isEmpty then record else
       let g := same.foldl (fun g (_, b, x) => subst x b g) g
       let some (arg', k', defs') := unKey g | failure
-      let r ← driveCall p hist f arg' { s with k := k', defs := defs', fresh := ms.fresh }
+      let r ← runCall p hist f arg' { s with k := k', defs := defs', fresh := ms.fresh }
       return real.foldl (fun r (_, b, x) => letE x b r) r
     else
       -- The frames differ: cut the stack.
@@ -765,11 +765,11 @@ partial def driveCall (p : Term) (hist : List Node) (f : String) (arg : Term) (s
         match deferred s arg, arg with
         | some d, _ =>
           let (bs, s') ← forceVar p hist d sv
-          return wrap bs (← driveCall p hist f arg s')
+          return wrap bs (← runCall p hist f arg s')
         | none, var 0 _ => record
         | none, _ =>
           return letE s.fresh arg
-            (← driveCall p hist f (v s.fresh) { s with defs := [], fresh := "$" ++ s.fresh })
+            (← runCall p hist f (v s.fresh) { s with defs := [], fresh := "$" ++ s.fresh })
       else
         -- A `wait` above the cut must not bind a variable used below it.
         let c := Id.run do
@@ -788,13 +788,14 @@ partial def driveCall (p : Term) (hist : List Node) (f : String) (arg : Term) (s
         match live.find? (outside.contains ·) with
         | some d =>
           let (bs, s') ← forceVar p hist d sv
-          return wrap bs (← driveCall p hist f arg s')
+          return wrap bs (← runCall p hist f arg s')
         | none =>
-          let r ← driveCall p hist f arg { s with
+          let r ← runCall p hist f arg { s with
             k := top, defs := s.defs.filter fun (n,_,_) => live.contains n }
           let x := s.fresh
-          let rest ← driveState p hist { ctl := v x, env := none, k := bot, fresh := "$" ++ x,
-            defs := s.defs.filter fun (n,_,_) => !live.contains n }
+          let others := s.defs.filter fun (n,_,_) => !live.contains n
+          let rest ← runState p hist
+            { ctl := v x, env := none, k := bot, defs := others, fresh := "$" ++ x }
           return letE x r rest
 end
 
@@ -803,7 +804,7 @@ configuration that some descendant folded to. A function missing from `p`
 stays a residual call. -/
 def scC (budget : Nat) (p : Prog) (e : Term) : Option (Prog × Term) :=
   let env := (fv0 e).eraseDups.foldr (fun x acc => bind (atom x) (v x) acc) unit
-  (((driveState (table p) [] { ctl := e, env := some env }).run {}).run budget).map
+  (((runState (table p) [] { ctl := e, env := some env }).run {}).run budget).map
     fun ((t, g), _) => (g.funs.reverse, t)
 
 /-! ## Object implementation
