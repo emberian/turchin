@@ -13,13 +13,13 @@ all: $(OLEANS)
 	@/usr/bin/env bash -c 'set -o pipefail; s=$$(date +%s); LEAN_PATH=.build lean -o $@ -c .build/c/$*.c $< 2>&1 | tee .build/log/$*.log; rc=$$?; echo "$* rc=$$rc secs=$$(( $$(date +%s) - s ))" >> .build/log/TIMES; exit $$rc'
 
 # Native programs: Run/<Name>.lean with a `main`, linked against every module it (transitively) imports.
-#   make .build/bin/OnionCheck && .build/bin/OnionCheck
 closure = $(shell ./tools/closure.sh $(1))
-.SECONDEXPANSION:
-.build/bin/%: Run/%.lean $$(patsubst %,.build/Turchin/%.olean,$$(call closure,Run/%.lean))
+.build/bin/%: Run/%.lean FORCE
 	@mkdir -p .build/bin .build/c .build/Run
+	$(MAKE) $(patsubst %,.build/Turchin/%.olean,$(call closure,$<))
 	LEAN_PATH=.build lean -o .build/Run/$*.olean -c .build/c/Run_$*.c $<
-	leanc -O2 -o $@ .build/c/Run_$*.c $(patsubst %,.build/c/%.c,$(call closure,Run/$*.lean))
+	leanc -O2 -o $@ .build/c/Run_$*.c $(patsubst %,.build/c/%.c,$(call closure,$<))
+FORCE:
 
 check-onion: .build/bin/OnionCheck
 	.build/bin/OnionCheck

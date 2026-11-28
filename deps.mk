@@ -15,6 +15,7 @@
 .build/Turchin/Need.olean: .build/Turchin/Positive.olean 
 .build/Turchin/Negative.olean: .build/Turchin/Positive.olean .build/Turchin/Check.olean 
 .build/Turchin/Onion.olean: .build/Turchin/Compiler.olean .build/Turchin/Negative.olean 
+.build/Turchin/OnionWF.olean: .build/Turchin/Onion.olean 
 .build/Turchin/Open.olean: .build/Turchin/Contraction.olean 
 .build/Turchin/Positive.olean: 
 .build/Turchin/PostPass.olean: .build/Turchin/Positive.olean 
