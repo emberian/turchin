@@ -1,0 +1,9 @@
+checkpoint 1000 depthLeft 2855 rbs 0 splits 0
+checkpoint 2000 depthLeft 2111 rbs 0 splits 0
+checkpoint 3000 depthLeft 1366 rbs 0 splits 0
+checkpoint 4000 depthLeft 1592 rbs 0 splits 0
+checkpoint 5000 depthLeft 873 rbs 0 splits 0
+checkpoint 6000 depthLeft 1136 rbs 0 splits 0
+checkpoint 7000 depthLeft 136 rbs 0 splits 0
+OUT (0,)
+total 7135 folds 0 splits 0 rollbacks 0 allocated 63264

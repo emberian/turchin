@@ -1,0 +1,8 @@
+[data.json, 0, 20000, 500000] visits 20000 folds 0 rb 1 split 0 [{ stepNo := 13871,
+   kind := "ROLLBACK",
+   focus := "scTopFinish(scCatch/6)",
+   diffs := [("_27530", "_824.1", "Add(_12526.0, _12526.1)"),
+             ("_27529",
+              "substTm(encAddX(_824.1), (Pair(Sym(x), QApp(HCon(Sym(Z)), Nil)) : Nil))",
+              "wrapQApp(substListCons(substTm(encAddX(_12526.0), (Pair(Sym(x), QApp(HCon(Sym(Z)), Nil)) : Nil)), (encAddX(_12526.1) : Nil), (Pair(Sym(x), QApp(HCon(Sym(Z)), Nil)) : Nil)), HCon(Sym(Add)))")] }]
+fuel

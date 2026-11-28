@@ -108,7 +108,20 @@ dependencies (`30` Lean modules, zero `sorry`, zero custom axioms).
   [`QUESTIONS.md`](QUESTIONS.md), [`reviews/`](reviews/) (audits and reports by **Claude**, **Kimi**,
   **Grok**, **GPT-6.2 Astra**, and **Gemini 4 Carbon**), and [`sources/`](sources/).
 
-## Checking all 30 Lean modules
+### Wave 2 provenance and build status (harvest note, 2026-11-28)
+
+The five Wave 2 branches (`astra/kruskal-q2`, `astra/soundness-q1-q10`, `astra/self-interp`,
+`astra/route-c-framing`, `astra/selfapp-onion`) were written by **GPT-6.2 Astra** workers under a
+**Gemini 4 Carbon** supervisor. Four of the five workers hit their usage limit around 05:42 before
+committing their last edits; the supervisor then finished and committed `Onion.lean` (including a
+`maxHeartbeats` raise), `SelfInterp.lean`, `Completeness.lean`/`CompilerSound.lean` and the RouteC
+checks. Each new module was reported by the session as compiling with `set -euo pipefail` and no
+`sorry` in its own worktree, against Wave 1 `.olean`s; the merged `main` tree has not been built as
+one piece. The Layer 3 X-ray numbers above (steps `7,412`, `10,426`, `13,871`, `21,370`) and the
+`2,643` visits / `6` folds / `0` rollbacks of `generatedCompiler` come from the native tracer runs
+whose raw logs are in [`reviews/wave2-onion-xray-logs-gpt62astra/`](reviews/wave2-onion-xray-logs-gpt62astra/).
+
+## Checking all 31 Lean modules
 
 With the pinned Lean 4.36.0 toolchain (`lean-toolchain`), run with `set -euo pipefail` and no output
 truncation:

@@ -1,0 +1,31 @@
+HIT 13871 fscTopFinish [('_27530', '_824.1', 'Add(_12526.0, _12526.1)'), ('_27529', 'substTm(encAddX(_824.1), Cons(Pair(Sym(x), QApp(HCon(Sym(Z)), Nil)), Nil))', 'wrapQApp(substListCons(substTm(encAddX(_12526.0), Cons(Pair(Sym(x), QApp(HCon(Sym(Z)), Nil)), Nil)), Cons(encAddX(_12526.1), Nil), Cons(Pair(Sym(x), QApp(HCon(Sym(Z)), Nil)), Nil)), HCon(Sym(Add)))')]
+checkpoint 20000 depthLeft 492713 rbs 1 splits 0
+HIT 21370 fscTopFinish [('_42527', '_27530', 'Add(_27773.0, _27773.1)'), ('_42526', 'substTm(encAddX(_27530), Cons(Pair(Sym(x), QApp(HCon(Sym(S)), Cons(QVar(DrvV(B2(B1(BZ)), BZ)), Nil))), Nil))', 'wrapQApp(substListCons(substTm(encAddX(_27773.0), Cons(Pair(Sym(x), QApp(HCon(Sym(S)), Cons(QVar(DrvV(B2(B1(BZ)), BZ)), Nil))), Nil)), Cons(encAddX(_27773.1), Nil), Cons(Pair(Sym(x), QApp(HCon(Sym(S)), Cons(QVar(DrvV(B2(B1(BZ)), BZ)), Nil))), Nil)), HCon(Sym(Add)))')]
+HIT 28744 fscTopFinish [('_57274', '_42527', 'Add(_42824.0, _42824.1)'), ('_57273', 'substTm(encAddX(_42527), Cons(Pair(Sym(x), QApp(HCon(Sym(Z)), Nil)), Nil))', 'wrapQApp(substListCons(substTm(encAddX(_42824.0), Cons(Pair(Sym(x), QApp(HCon(Sym(Z)), Nil)), Nil)), Cons(encAddX(_42824.1), Nil), Cons(Pair(Sym(x), QApp(HCon(Sym(Z)), Nil)), Nil)), HCon(Sym(Add)))')]
+HIT 35966 fscTopFinish [('_71717', '_57274', 'Add(_57517.0, _57517.1)'), ('_71716', 'substTm(encAddX(_57274), Cons(Pair(Sym(x), QApp(HCon(Sym(S)), Cons(QVar(DrvV(B2(B1(BZ)), BZ)), Nil))), Nil))', 'wrapQApp(substListCons(substTm(encAddX(_57517.0), Cons(Pair(Sym(x), QApp(HCon(Sym(S)), Cons(QVar(DrvV(B2(B1(BZ)), BZ)), Nil))), Nil)), Cons(encAddX(_57517.1), Nil), Cons(Pair(Sym(x), QApp(HCon(Sym(S)), Cons(QVar(DrvV(B2(B1(BZ)), BZ)), Nil))), Nil)), HCon(Sym(Add)))')]
+checkpoint 40000 depthLeft 494415 rbs 4 splits 0
+checkpoint 60000 depthLeft 495871 rbs 10 splits 0
+checkpoint 80000 depthLeft 494075 rbs 15 splits 0
+checkpoint 100000 depthLeft 495650 rbs 23 splits 0
+checkpoint 120000 depthLeft 494385 rbs 30 splits 0
+checkpoint 140000 depthLeft 494622 rbs 37 splits 0
+checkpoint 160000 depthLeft 495553 rbs 42 splits 0
+checkpoint 180000 depthLeft 494107 rbs 48 splits 0
+checkpoint 200000 depthLeft 495455 rbs 55 splits 0
+checkpoint 220000 depthLeft 495703 rbs 61 splits 0
+checkpoint 240000 depthLeft 494576 rbs 69 splits 0
+checkpoint 260000 depthLeft 494022 rbs 73 splits 0
+checkpoint 280000 depthLeft 494439 rbs 81 splits 0
+checkpoint 300000 depthLeft 498086 rbs 96 splits 3
+checkpoint 320000 depthLeft 494453 rbs 107 splits 6
+checkpoint 340000 depthLeft 494246 rbs 118 splits 6
+checkpoint 360000 depthLeft 493720 rbs 196 splits 6
+checkpoint 380000 depthLeft 493712 rbs 368 splits 6
+checkpoint 400000 depthLeft 493744 rbs 540 splits 6
+checkpoint 420000 depthLeft 493683 rbs 677 splits 6
+checkpoint 440000 depthLeft 493702 rbs 764 splits 6
+checkpoint 460000 depthLeft 493688 rbs 852 splits 6
+checkpoint 480000 depthLeft 493701 rbs 939 splits 6
+checkpoint 500000 depthLeft 493684 rbs 1026 splits 6
+OUT (493683,)
+total 500000 folds 2254 splits 6 rollbacks 1026 allocated 6696552
