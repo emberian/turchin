@@ -1,0 +1,39 @@
+inner program: 658 rules (653 + bridge), well-formed: true
+first level ok   X: 0 rules, x
+first level ok   Lit3: 0 rules, S(S(S(Z)))
+first level ok   Add(X,X): 2 rules, _g261(x, x)
+first level ok   Add(X,Lit1): 2 rules, _g261(x, S(Z))
+first level ok   Add(Lit2,X): 2 rules, _g261(S(S(Z)), x)
+first level ok   Add(Lit2,Lit3): 2 rules, _g261(S(S(Z)), S(S(S(Z))))
+first level ok   x+(x+1): 4 rules, _g261(x, _g8325(x, S(Z)))
+first level ok   (1+x)+x: 4 rules, _g261(_g4101(S(Z), x), x)
+first level ok   (x+x)+x: 4 rules, _g261(_g4101(x, x), x)
+first level ok   (x+2)+(x+x): 6 rules, _g261(_g4101(x, S(S(Z))), _g8325(x, x))
+ROLLBACK at visit 1138 to node 51: sizes anc 614 cur 1292 msg 10
+    _2274: scCheckLive(stepIsLive(driveGArg1(viewExpr(src), (QVar(Sym(x)) : Nil), Sym(int), (QRule(Sym(int), Some(Pair(Sym(Lit), (Sym(n) : Nil))), (Sym(x) : Nil), QVar(Sym(n))) : (QRule(Sym(int), Some(Pair(Sym(X…
+      vs scCatch(scFinishF(btReturn(spSubK(scCheckLive(stepIsLive(driveGArg1(viewExpr(_50.1), (QVar(Sym(x)) : Nil), Sym(int), (QRule(Sym(int), Some(Pair(Sym(Lit), (Sym(n) : Nil))), (Sym(x) : Nil), QVar(Sym(n))…
+ROLLBACK at visit 1167 to node 2298: sizes anc 15 cur 21 msg 9
+    _2326: appendList(relDefs(_2285.1, B1(B1(BZ))), Nil)
+      vs consList(appendList(relDefs(_2297.1, B1(B1(BZ))), Nil), relRule(_2297.0, B1(B1(BZ))))
+ROLLBACK at visit 1182 to node 2328: sizes anc 9 cur 11 msg 9
+    _2351: Nil
+      vs (_2327.0 : Nil)
+    _2350: _2326
+      vs _2327.1
+SPLIT at visit 1213: size 13, ancestor size 7
+  t = consList(appendList(relDefs(_2393.1, B1(B1(BZ))), Nil), relRule(_2393.0, B1(B1(BZ))))
+SPLIT at visit 2318: size 1283, ancestor size 605
+  t = scCatch(scFinishF(btReturn(spSubK(scCheckLive(stepIsLive(driveGArg1(viewExpr(_2434.1), (QVar(Sym(x)) : Nil), Sym(int), (QRule(Sym(int), Some(Pair(Sym(Lit), (Sym(n) : Nil))), (Sym(x) : Nil), QVar(Sym(n…
+ROLLBACK at visit 2341 to node 4628: sizes anc 10 cur 16 msg 7
+    _4643: substTm(btQuoteData(_4613.0), Nil)
+      vs wrapQApp(substListCons(substTm(btQuoteData(_4632.0), Nil), btQuoteFields(_4632.1), Nil), _4627.0)
+SPLIT at visit 2350: size 10, ancestor size 4
+  t = wrapQApp(substListCons(substTm(btQuoteData(_4651.0), Nil), btQuoteFields(_4651.1), Nil), _4646.0)
+SPLIT at visit 2352: size 8, ancestor size 4
+  t = substListCons(substTm(btQuoteData(_4651.0), Nil), btQuoteFields(_4651.1), Nil)
+outer (plain): visits 200000 folds 51582 splits 3806 rollbacks 4701 cuts 0 maxSize 1440
+no result within the visit budget
+
+real	0m10.697s
+user	0m10.399s
+sys	0m0.166s

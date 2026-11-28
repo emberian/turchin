@@ -1,0 +1,68 @@
+== fuel16 20000
+inner program: 594 rules, well-formed: true
+ROLLBACK at visit 6437 to node 6121: sizes anc 1949 cur 2000 msg 1928
+    _12874: _3985.1
+      vs Add(_6188.0, _6188.1)
+    _12873: _3985.0
+      vs Lit(Z)
+    _12872: (QStatic(viewExpr(_3985.1)) : Nil)
+      vs Nil
+    _12871: (QStatic(viewExpr(Add(_3985.0, _3985.1))) : Nil)
+      vs Nil
+    _12870: matchApp(viewExpr(_3985.0), HCon(Sym(Lit)), (QStatic(viewNum(Z)) : Nil), Nil)
+      vs matchListBind(matchApp(viewExpr(_6188.0), HCon(Sym(Lit)), (QStatic(viewNum(Z)) : Nil), Nil), (QStatic(viewExpr(Add(_6188.0, _6188.1))) : Nil), (QStatic(viewExpr(_6188.1)) : Nil))
+ROLLBACK at visit 12742 to node 17837: sizes anc 4366 cur 4510 msg 4345
+    _25486: _15431.1
+      vs Add(_17904.0, _17904.1)
+    _25485: _15431.0
+      vs Lit(Z)
+    _25484: (QStatic(viewExpr(_15431.1)) : Nil)
+      vs Nil
+    _25483: (QStatic(viewExpr(Add(_15431.0, _15431.1))) : Nil)
+      vs Nil
+    _25482: matchApp(viewExpr(_15431.0), HCon(Sym(Lit)), (QStatic(viewNum(Z)) : Nil), Nil)
+      vs matchListBind(matchApp(viewExpr(_17904.0), HCon(Sym(Lit)), (QStatic(viewNum(Z)) : Nil), Nil), (QStatic(viewExpr(Add(_17904.0, _17904.1))) : Nil), (QStatic(viewExpr(_17904.1)) : Nil))
+ROLLBACK at visit 19788 to node 31051: sizes anc 8042 cur 8333 msg 8021
+    _39580: _28391.1
+      vs Add(_31118.0, _31118.1)
+    _39579: _28391.0
+      vs Lit(Z)
+    _39578: (QStatic(viewExpr(_28391.1)) : Nil)
+      vs Nil
+    _39577: (QStatic(viewExpr(Add(_28391.0, _28391.1))) : Nil)
+      vs Nil
+    _39576: matchApp(viewExpr(_28391.0), HCon(Sym(Lit)), (QStatic(viewNum(Z)) : Nil), Nil)
+      vs matchListBind(matchApp(viewExpr(_31118.0), HCon(Sym(Lit)), (QStatic(viewNum(Z)) : Nil), Nil), (QStatic(viewExpr(Add(_31118.0, _31118.1))) : Nil), (QStatic(viewExpr(_31118.1)) : Nil))
+visits 20000 folds 7 splits 0 rollbacks 3 maxSize 14622
+no result within the visit budget
+
+real	3m11.712s
+user	3m11.249s
+sys	0m0.296s
+== nofuel 20000
+inner program: 594 rules, well-formed: true
+ROLLBACK at visit 1956 to node 45: sizes anc 616 cur 1998 msg 5
+    _3910: scCheckLive(stepIsLive(driveGArg1(viewExpr(src), (QVar(Sym(x)) : Nil), Sym(int), (QRule(Sym(int), Some(Pair(Sym(Lit), (Sym(n) : Nil))), (Sym(x) : Nil), QVar(Sym(n))) : (QRule(Sym(int), Some(Pair(Sym(X), Nil)), (Sym(x) : Nil), QVar(Sym(x))) : (QRule(Sym(int), Some(Pair(Sym(Add), (Sym(a) : (Sym(b) : Nil)))), (Sym(x) : Nil), QApp(HFn(Sym(add)), (QApp(HFn(Sym(int)), (QVar(Sym(a)) : (QVar(Sym(x)) : Nil…
+      vs scCatch(scFinishF(btReturn(scCatch(scFinishF(btReturn(scCatch(scFinishF(btReturn(scCheckLive(stepIsLive(driveGArg1(viewExpr(_44.1), (QVar(Sym(x)) : Nil), Sym(int), (QRule(Sym(int), Some(Pair(Sym(Lit), (Sym(n) : Nil))), (Sym(x) : Nil), QVar(Sym(n))) : (QRule(Sym(int), Some(Pair(Sym(X), Nil)), (Sym(x) : Nil), QVar(Sym(x))) : (QRule(Sym(int), Some(Pair(Sym(Add), (Sym(a) : (Sym(b) : Nil)))), (Sym(x) :…
+ROLLBACK at visit 1966 to node 3926: sizes anc 5 cur 7 msg 5
+    _3931: Nil
+      vs (_3925.0 : Nil)
+    _3930: _3917.1
+      vs _3925.1
+SPLIT at visit 3889: size 1994, ancestor size 612
+  t = scCatch(scFinishF(btReturn(scCatch(scFinishF(btReturn(scCatch(scFinishF(btReturn(scCheckLive(stepIsLive(driveGArg1(viewExpr(_3937.1), (QVar(Sym(x)) : Nil), Sym(int), (QRule(Sym(int), Some(Pair(Sym(Lit), (Sym(n) : Nil))), (Sym(x) : Nil), QVar(Sym(n))) : (QRule(Sym(int), Some(Pair(Sym(X), Nil)), (Sym(x) : Nil), QVar(Sym(x))) : (QRule(Sym(int), Some(Pair(Sym(Add), (Sym(a) : (Sym(b) : Nil)))), (Sym(x)…
+ROLLBACK at visit 3912 to node 7805: sizes anc 10 cur 16 msg 7
+    _7820: substTm(btQuoteData(_7790.0), Nil)
+      vs wrapQApp(substListCons(substTm(btQuoteData(_7809.0), Nil), btQuoteFields(_7809.1), Nil), _7804.0)
+SPLIT at visit 3921: size 10, ancestor size 4
+  t = wrapQApp(substListCons(substTm(btQuoteData(_7828.0), Nil), btQuoteFields(_7828.1), Nil), _7823.0)
+SPLIT at visit 3923: size 8, ancestor size 4
+  t = substListCons(substTm(btQuoteData(_7828.0), Nil), btQuoteFields(_7828.1), Nil)
+visits 20000 folds 2191 splits 425 rollbacks 486 maxSize 2146
+no result within the visit budget
+
+real	0m2.318s
+user	0m2.279s
+sys	0m0.022s
+
+[exited with code 0]

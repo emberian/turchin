@@ -4,7 +4,7 @@ import Turchin.Trace
 /-! Self-application without `templateRules`: the outer supercompiler (`Trace.sc`, the same
 decisions as `Positive.supercompileFixed`) applied to the purely online inner supercompiler.
 
-  OnlineSelf <variant> <visit budget> [log width] [log entries]
+  OnlineSelf <variant> <visit budget> [log width] [log entries] [outer: plain|cut]
   variants: fuel16  (inner fuel 16, as in wave 2's `btOnline` measurement)
             nofuel  (the inner supercompiler has no fuel: it stops only by its own whistle) -/
 
@@ -31,7 +31,7 @@ def main (args : List String) : IO UInt32 := do
   let logMax := (args.getD 3 "40").toNat!
   let prog := (if variant == "fuel16" then scOnline else scOnlineNoFuel) ++ bridge exprSignature
   IO.println s!"inner program: {prog.length} rules, well-formed: {checkWellFormed prog}"
-  let (out, k) := Trace.run budget prog compilerGoal width logMax
+  let (out, k) := Trace.run budget prog compilerGoal width logMax (args.getD 4 "plain" == "cut")
   for l in k.log do IO.println l
   IO.println k.summary
   match out with
