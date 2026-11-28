@@ -24,5 +24,7 @@ Hard things that are not done. Each has the evidence that it is open.
 6. **Route C in its own language.** `RouteC.scC` now builds residual functions with a whistle and
    generalisation in Lean; `scCCore`, the object-language version, is still the unfolder, and the
    Route C second projection runs on the unfolder.
-7. **`OnionWF.lean`** (`scBtCore_wellFormed`, a `decide +kernel` over 644 rules) needs about 5 GB
-   and has been killed by the build box's memory guard on every attempt in the full build.
+7. **`OnionWF.lean`** (`scBtCore_wellFormed`, a `decide +kernel` over 644 rules) needs about
+   5.5 GB. It checked once on its own (49 s) and has been killed by the build box's memory guard
+   in every full build, so the full tree is 33 modules of 34. Splitting the check by rule range
+   would lower the peak.

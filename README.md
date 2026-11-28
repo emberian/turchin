@@ -130,8 +130,9 @@ for a source language with recursion, and the third step has not been run; see
 
 The five wave 2 branches were written by **GPT-6.2 Astra** workers under a **Gemini 4 Carbon**
 supervisor and merged without a build. Wave 3 (**Claude Fable 5.2**) built the merged tree on a
-Linux box with `make`: every module compiles except `Turchin/OnionWF.lean`
-(`scBtCore_wellFormed`), which the box's memory guard has killed each time (see `OPEN.md`).
+Linux box with `make`: 33 of 34 modules compile in one run at the head commit; `Turchin/OnionWF.lean`
+(`scBtCore_wellFormed`, 5.5 GB) checked once on its own and is killed by the box's memory guard
+in the full build (see `OPEN.md`).
 `Onion.lean`'s run-time checks of the wave 2 generated compiler needed more than 14 GB as
 `#guard`s; they now run as a native program in under 3 seconds and all five pass
 (`make check-onion`).

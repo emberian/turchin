@@ -67,7 +67,7 @@ Neither change alone gives a result (rows 3 and 4).
 | `_g2387(Lit(n)) = ROk(_f2849(n), St0)`; `_g2851(Z)`, `_g2851(S(m))`, `_f2849`: quote the numeral | the same three rules | the same three rules |
 | `_g2387(X) = ROk(QVar(x), St0)` | `x` | `QVar(x)` |
 | `_g2387(Add(a, b))`: compile `b`, compile `a`, return a call of a new two-clause `add` with the two results as arguments; the two clauses are constants in the compiler text; 4 rules to sequence the two results | walks the left operand: peels a literal prefix (`Add(Lit(2), X) ↦ S(S(x))`, no rules), otherwise one two-clause function with the right operand compiled into its `Z` clause | one shared two-clause `add` for the whole program |
-| 3 copies of the relocation loop (18 rules each), 11 rules for appending and reversing definition lists, 6 rules passing `RFuel`/`RRollback` through | a counter threaded through | nothing: one shared function needs no fresh names |
+| 3 copies of the relocation loop (17 rules each); the remaining rules append, reverse and relocate definition lists and pass `RFuel`/`RRollback` through | a counter threaded through | nothing: one shared function needs no fresh names |
 | no `embed`, `msg`, history, driving, or interpreter text | none | none |
 
 Target code: for `Add(Lit(2), X)` the generated compiler emits `_g(S(S(Z)), x)` with two rules
