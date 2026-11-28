@@ -11,7 +11,8 @@ Plain definitions, no dependencies beyond Lean core. The parts, in order:
 * `embed`: the homeomorphic-embedding whistle; `msg`: most specific generalisation;
 * `sc`: the process-tree construction and residualisation in one pass. Ancestors are a list (`Entry`),
   a generalisation of an ancestor is an exception caught at that ancestor (`Exn.rollback`);
-* `Preserves`: the statement of semantic preservation, as a `Prop`. It is not proved here;
+* `Preserves`: the original preservation question. `Audit.lean` refutes it and `Check.lean`
+  validates residual programs in both directions;
 * the naive string matcher specialised to the pattern `AAB`, as `#eval`.
 
 What can go wrong, by construction: `sc` is fuel-bounded and returns `none` when the fuel runs out, so
@@ -209,7 +210,7 @@ def isCall : Tm → Bool
 
 /-- One driving step. `k` makes the pattern variables of this step fresh (`_k.i`); the first `Nat`
     bounds the depth of the evaluation context. -/
-def drive (p : Prog) (k : Nat) : Nat → Tm → Step
+def driveWith (dynamicTests : Bool) (p : Prog) (k : Nat) : Nat → Tm → Step
   | 0, _ => .stuck
   | _ + 1, .var _ => .stop
   | _ + 1, .app (.con c) as => .decompose c as
@@ -240,23 +241,26 @@ def drive (p : Prog) (k : Nat) : Nat → Tm → Step
                 some (c, ys', unfolded.subst [(x, .app (.con c) (ys'.map .var))])
               else none
             | none => none
-        | a :: rest => (drive p k d a).plug (.fn f) [] rest
+        | a :: rest => (driveWith dynamicTests p k d a).plug (.fn f) [] rest
   | d + 1, .app .ifEq [a, b, t, e] =>
-    if isCall a then (drive p k d a).plug .ifEq [] [b, t, e]
+    if isCall a then (driveWith dynamicTests p k d a).plug .ifEq [] [b, t, e]
     else match a with
       | .app (.con _) (_ :: _) => .transient e
       | .app (.con _) [] =>
-        if isCall b then (drive p k d b).plug .ifEq [a] [t, e]
+        if isCall b then (driveWith dynamicTests p k d b).plug .ifEq [a] [t, e]
         else match b with
           | .var y => .ifEq y a (t.subst [(y, a)]) e
           | _ => .transient (if sameAtom a b then t else e)
       | .var x =>
         match b with
         | .var _ | .app (.con _) [] => .ifEq x b (t.subst [(x, b)]) e
-        -- `b` can never equal an atom, but `x` is still forced: keep the test, both branches `e`.
-        | _ => .ifEq x b e e
+        | .app (.con _) (_ :: _) => .ifEq x b e e
+        | _ => .ifEq x b (if dynamicTests then t else e) e
       | _ => .stuck
   | _ + 1, .app .ifEq _ => .stuck
+
+/-- The original driver, retained for the literal preservation question. -/
+abbrev drive := driveWith false
 
 /-! ## The whistle: homeomorphic embedding -/
 
@@ -358,11 +362,15 @@ structure St where
   defs : List Rule := []
   /-- Ancestors that some descendant folded to. -/
   used : List Nat := []
+  /-- Source configurations for validating emitted residual functions. -/
+  entries : List Entry := []
+  dynamicTests : Bool := false
 
 abbrev M := StateT St (Except Exn)
 
 def freshNat : M Nat := modifyGet fun s => (s.fresh, { s with fresh := s.fresh + 1 })
 def emit (r : Rule) : M Unit := modify fun s => { s with defs := r :: s.defs }
+def remember (e : Entry) : M Unit := modify fun s => { s with entries := e :: s.entries }
 
 /-- An ancestor that `t` folds to: a global node folds to a global ancestor it is an instance of;
     a transient node folds only to an ancestor it is a renaming of. -/
@@ -385,7 +393,8 @@ def sc (p : Prog) : Nat → List Entry → Tm → M Tm
     | .app (.con c) as => do return .app (.con c) (← as.mapM (sc p n hist))
     | .app h targs => do
       let k ← freshNat
-      let step := drive p k t.size t
+      let dynamicTests := (← get).dynamicTests
+      let step := driveWith dynamicTests p k t.size t
       let global := match step with
         | .caseVar .. | .ifEq .. => true
         | _ => false
@@ -413,25 +422,32 @@ def sc (p : Prog) : Nat → List Entry → Tm → M Tm
         match step with
         | .transient t' => do
           let fname := s!"_f{id}"
-          let r ← sc p n ({ id, term := t, fname, params := xs, global } :: hist) t'
+          let entry : Entry := ⟨id, t, fname, xs, global⟩
+          let r ← sc p n (entry :: hist) t'
           if (← get).used.contains id then
+            remember entry
             emit { name := fname, pat := none, params := xs, body := r }
             return .app (.fn fname) (xs.map .var)
           else return r
         | .ifEq x b th el => do
           let fname := s!"_f{id}"
-          let hist' := { id, term := t, fname, params := xs, global } :: hist
+          let entry : Entry := ⟨id, t, fname, xs, global⟩
+          let hist' := entry :: hist
           let r1 ← sc p n hist' th
           let r2 ← sc p n hist' el
-          let r := Tm.app .ifEq [.var x, b, r1, r2]
+          let guard ← if dynamicTests && isCall b then sc p n hist b else pure b
+          let r := Tm.app .ifEq [.var x, guard, r1, r2]
           if (← get).used.contains id then
+            remember entry
             emit { name := fname, pat := none, params := xs, body := r }
             return .app (.fn fname) (xs.map .var)
           else return r
         | .caseVar x alts => do
           let gname := s!"_g{id}"
           let others := xs.filter (· != x)
-          let hist' := { id, term := t, fname := gname, params := x :: others, global } :: hist
+          let entry : Entry := ⟨id, t, gname, x :: others, global⟩
+          let hist' := entry :: hist
+          remember entry
           for (c, ys, ta) in alts do
             let r ← sc p n hist' ta
             emit { name := gname, pat := some (c, ys), params := others, body := r }
@@ -450,6 +466,13 @@ def sc (p : Prog) : Nat → List Entry → Tm → M Tm
 /-- The residual program and the residual term for `t`, or `none` if `fuel` did not suffice. -/
 def supercompile (fuel : Nat) (p : Prog) (t : Tm) : Option (Prog × Tm) :=
   match (sc p fuel [] t).run {} with
+  | .ok (r, st) => some (st.defs.reverse, r)
+  | .error _ => none
+
+/-- Preserve the true branch of a dynamic second operand and residualise that operand
+    separately, keeping it underneath the original lazy equality test. -/
+def supercompileFixed (fuel : Nat) (p : Prog) (t : Tm) : Option (Prog × Tm) :=
+  match (sc p fuel [] t).run { dynamicTests := true } with
   | .ok (r, st) => some (st.defs.reverse, r)
   | .error _ => none
 
@@ -492,7 +515,7 @@ def Closes (σ : Subst) (t : Tm) : Prop :=
 /-- **Semantic preservation**, both directions: on every closing substitution of values, the residual
     term in the residual program evaluates to `v` exactly when the original term in the original
     program does. The right-to-left direction says the residual program does not terminate more often.
-    Stated, not proved. -/
+    The original driver is refuted in `Turchin/Audit.lean`. -/
 def Preserves : Prop :=
   ∀ (fuel : Nat) (p : Prog) (t : Tm) (p' : Prog) (t' : Tm),
     WellFormed p → Hygienic p t → supercompile fuel p t = some (p', t') →
