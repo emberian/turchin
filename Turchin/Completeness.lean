@@ -1,7 +1,29 @@
 import Turchin.Examples
 
+/-! # What the translation validator does not cover (Q1)
+
+Three separate things live here.
+
+* `not_checkGraph_complete`: one run of the repaired driver (`guardProg`, `guardSource`) whose
+  output `Check.checkGraph` rejects at every fuel and with every set of hints.
+* `hoist_head`: moving an `ifEq` out of a stack of strict frames changes neither the head
+  constructor nor the contraction count. It is a lemma about `HeadEval`. It is not a rule of
+  `checkGraph`, and `checkGraph` is unchanged by this file.
+* `driveSound` and `rewriteRules_preserves`: a small rewriter that returns each result with
+  its proof of improvement. It contracts, hoists (by `hoist_head`) and folds to rules that
+  already exist; it never splits on a variable and never creates a function, so it is not
+  `Positive.sc` and proves nothing about `sc`'s output in general. `guard_preserves` uses it
+  to settle the one rejected run.
+
+Open, and stated as `Prop`s below: `PreservesFixed` (every successful run of the repaired
+driver preserves meaning) and `CheckerCovers check` (a validator accepts every successful
+run). A sound validator that covers every run would give `PreservesFixed`; adding the
+hoisting rule to `checkGraph` makes it accept `guardSource`, and nothing here shows it would
+then cover every run. -/
+
 namespace Turchin
 
+/-- Open: `Positive.Preserves` for the repaired driver. Neither proved nor refuted. -/
 def PreservesFixed : Prop :=
   ∀ fuel p t q r, WellFormed p → Hygienic p t → supercompileFixed fuel p t = some (q,r) →
     ∀ σ v, Closes σ t → (Evaluates p (t.subst σ) v ↔ Evaluates q (r.subst σ) v)
@@ -26,12 +48,16 @@ theorem guard_rejected (fuel : Nat) (hints : List GoalPair) :
     checkGraph fuel guardProg guardSource [] guardResidual hints = false := by
   cases fuel <;> rfl
 
+/-- A validator covers the repaired driver if it accepts every successful run on a
+    well-formed, hygienic input at some search depth and with some hints. -/
+def CheckerCovers (check : Nat → Prog → Tm → Prog → Tm → List GoalPair → Bool) : Prop :=
+  ∀ n p t q r g, WellFormed p → Hygienic p t →
+    compileWithGraph n p t = some (q,r,g) →
+    ∃ fuel hints, check fuel p t q r hints = true
+
 /-- No choice of search depth or additional graph equations can validate every fixed run
-    using the existing Boolean checker. -/
-theorem not_checkGraph_complete :
-    ¬ (∀ n p t q r g, WellFormed p → Hygienic p t →
-       compileWithGraph n p t = some (q,r,g) →
-       ∃ fuel hints, checkGraph fuel p t q r hints = true) := by
+    using the existing Boolean checker. The witness is the single run `guard_compiled`. -/
+theorem not_checkGraph_complete : ¬ CheckerCovers checkGraph := by
   intro h
   obtain ⟨fuel,hints,ok⟩ := h 6 _ _ _ _ _ guard_wellFormed guard_hygienic guard_compiled
   rw [guard_rejected] at ok
@@ -310,6 +336,7 @@ private theorem test_prefix (out : Outcome p a b flag i) :
     | other ha => simpa [Nat.add_assoc,Nat.add_comm,Nat.add_left_comm] using HeadEval.eqOther (b := b) (t := t) ha h
     | atom ha hb => simpa [Nat.add_assoc,Nat.add_comm,Nat.add_left_comm] using HeadEval.eqAtom (t := t) (e := e) ha hb h
 
+/-- Hoisting a test out of strict frames: same head constructor, same fields, same count. -/
 theorem hoist_head (fs : Context) (valid : fs.all (Frame.valid p)) :
     HeadEval p (fs.fill (test a b t e)) c cs k ↔
       HeadEval p (test a b (fs.fill t) (fs.fill e)) c cs k := by
@@ -370,8 +397,10 @@ private def paidFold (p : Prog) (rules : Prog) (u : Reduct p s) : Option (Improv
         fun ρ n => same_heads (fun c cs k => (same ρ c cs k).symm) false n⟩⟩
     else none
 
-/-- Drive through demand contexts. A whistle leaves the recursive call in the residual
-    program and still specializes its arguments. Every branch returns its local proof. -/
+/-- Rewrite `s` inside the fixed program `p`: contract, hoist a test out of its demand
+    context, or fold to one of the given rules `folds`; a whistle leaves the call in place
+    and still rewrites its arguments. Every branch returns its local proof. There is no split
+    on a variable and no new function, so this is not the driver `Positive.sc`. -/
 def driveSound (p : Prog) (folds : Prog) : Nat → List Tm → (s : Tm) → Improved p s
   | 0, _, s => ⟨s,.id s⟩
   | n+1, hist, s =>
@@ -434,7 +463,7 @@ private theorem improves_evaluates (h : Improves p s t) (σ : Subst) (w : Tm) :
   rw [← Tm.inst_read,← Tm.inst_read]
   exact ⟨Sim.evaluates (h.forward _),Sim.evaluates (h.backward _)⟩
 
-/-- The previously rejected compiler run is correct on every closing substitution. -/
+/-- The one compiler run that `checkGraph` rejects is correct on every closing substitution. -/
 theorem guard_preserves (σ : Subst) (w : Tm) (cl : Closes σ guardSource) :
     Evaluates guardProg (guardSource.subst σ) w ↔ Evaluates [] (guardResidual.subst σ) w := by
   have step := improves_evaluates (driveSound guardProg [] 6 [] guardSource).property σ w

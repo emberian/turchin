@@ -10,8 +10,7 @@ while the `else`-branch learns nothing (`Positive.lean`). Consequently, the resi
 and `Scp(scCore, fab(Cons(a, xs)))` (`SelfApp.lean`) emits three consecutive `if a = A`
 tests.
 
-This module (core algorithm by Devin, certified below via `Check.checkGraph_sound`)
-threads `Restrictions := List (String × String)` — pairs `(x, c)` recording that `x`
+This module (core algorithm by Devin) threads `Restrictions := List (String × String)` — pairs `(x, c)` recording that `x`
 cannot evaluate to the nullary atom `c`:
 
 - **`drive`**: an equality test `x = c` (or `c = x`) with `(x, c) ∈ res` reduces
@@ -24,10 +23,16 @@ cannot evaluate to the nullary atom `c`:
   retains the intersection `e.res ∩ res`.
 
 On `matchAAB`, `_f7` and `_f13` disappear: the residual program is the textbook
-three-state KMP automaton (`_g5`, `_g11`, `_g17`), reducing total unfoldings on all
-2,047 binary strings of length `≤ 10` from `50,806` to `38,816` (`800` vs. `801` on
-`A^200 B`), and `negative_matcher_preserves` certifies bidirectional `Evaluates`
-equivalence in the Lean kernel (`decide +kernel`).
+three-state KMP automaton (`_g5`, `_g11`, `_g17`, plus two forwarding f-rules: 8 rules),
+reducing total unfoldings on all 2,047 binary strings of length `≤ 10` from `50,806`
+(`Positive.compare 10`) to `38,816` (`compareNeg 10`, a `#guard` below).
+
+No theorem in this module relates the residual program to the source. The agreement with
+`naive` is the `#guard` on those 2,047 strings and nothing more. `Check.checkGraph` rejects
+this residual program (second `#guard` below): after the test `x = A` has failed, the source
+side of the next node still contains the test and the residual side does not, and the
+checker's simulation rules carry no disequalities. Certifying negative driving needs a
+checker whose claims are relative to a set of restrictions; that checker is not written.
 -/
 
 namespace Turchin.Negative
@@ -238,5 +243,17 @@ def compareNeg (n : Nat) : Option (Bool × Nat × Nat) :=
       | _, _ => none
 
 #eval compareNeg 10
+#guard compareNeg 10 == some (true, 66354, 38816)
+
+/-- The run of `supercompile` together with the node equations it conjectured. -/
+def compileWithGraph (fuel : Nat) (p : Prog) (t : Tm) : Option (Prog × Tm × List GoalPair) :=
+  match (sc p fuel [] [] t).run {} with
+  | .ok (r, st) => some (st.defs.reverse, r, st.entries.map Entry.goal)
+  | .error _ => none
+
+-- Eight rules, and the positive translation validator accepts neither the driver's own
+-- node equations nor the bare root equation.
+#guard (compileWithGraph 4000 naive matchAAB).any fun (q, t, g) =>
+  q.length == 8 && !checkGraph 100 naive matchAAB q t g && !checkGraph 100 naive matchAAB q t []
 
 end Turchin.Negative

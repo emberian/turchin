@@ -3,6 +3,22 @@ import Turchin.Graph
 import Turchin.Drive
 import Std.Data.String.ToNat
 
+/-! # Correctness of the hand-written compiler for `interp` (Q10)
+
+Two objects, two levels of evidence.
+
+* The Lean function `Compiler.compileInterp`. `compileInterp_related` and
+  `compileInterp_preserves` hold for every `IsExpr` source: the residual term in the residual
+  program evaluates to `w` exactly when `int(e, x)` does in `interp`.
+  `closed_thunk_counterexample` shows why the input must be a value or be related across the
+  two programs: a suspended input may call `int`, which the residual program does not define.
+* The 51-rule object program `Compiler.compilerCore`. Proved here: on a literal it returns
+  the quotation of `compileInterp`'s output (`compilerCore_literal`, every numeral); on the one
+  expression `Add(X, Lit(Z))` it returns a program that equals `compileInterp`'s after renaming
+  `_g0` to `_c0`, and not the same quotation (`compilerCore_names`). No theorem says that
+  `compilerCore` computes `compileInterp` on every expression, so the two theorems above do
+  not transfer to it; the comparison on the ten samples is a `#guard` in `Compiler.lean`. -/
+
 namespace Turchin
 namespace CompilerSound
 

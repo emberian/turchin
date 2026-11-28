@@ -3,8 +3,12 @@ import Turchin.Positive
 /-! # Q8 and Q9 for the call-by-name core
 
 `scWith` changes the ancestor experiment one policy at a time. `compile` is the separate,
-total Route D driver. `probe_returns` and `noFiniteKeys` give the obstruction for exact
+total Route D driver. `probe_returns` and `noFiniteKeys_walker` give the obstruction for exact
 static history. The executable checks at the end use the original evaluator and its costs.
+
+Neither `scWith` nor `compile` has a preservation theorem. Their outputs are compared with the
+source by evaluation on the finite input lists in `examples` (`#guard`s at the end), and the
+theorems about `compile` bound the size of its table (`shapes_bound`, `slots_count`).
 -/
 namespace Turchin.Shapes
 
@@ -265,6 +269,9 @@ def counts (m : Whistle) : List (Option Nat) := [ (naive, matchAAB), (lists, app
   ].map fun (p,t) => (specialize m p t 200).map (fun pair : Prog × Tm => pair.1.length)
 
 #eval counts .ordinary
+-- Residual rule counts on the seven examples: `walker` goes from 21 rules to 8 with branch facts.
+#guard counts .ordinary == [some 9, some 4, some 2, some 4, some 21, some 8, some 69]
+#guard counts .branchFacts == [some 8, some 4, some 2, some 6, some 8, some 8, some 90]
 #eval counts .root
 #eval counts .normalize
 #eval counts .descendant
@@ -389,20 +396,10 @@ def slots (p : Prog) (keys : List Tm) : List Slot :=
       | _ => xs
     ⟨k, s!"_k{i}", params, s⟩
 
-/-- Exact number of driving steps in table construction. Every slot has one cached Step,
-    including stuck and transient slots. The survey separately takes at most budget steps. -/
-theorem fill_count {α β : Type} (make : α × Nat → β) (keys : List α) :
-    (keys.zipIdx.map make).length = keys.length := by
-  have count (xs : List (α × Nat)) : (xs.map make).length = xs.length := by
-    induction xs with
-    | nil => rfl
-    | cons x xs ih => exact congrArg Nat.succ ih
-  exact Eq.trans (count _) (List.length_zipIdx ..)
-
-#print axioms fill_count
-
-theorem slots_count (p : Prog) (keys : List Tm) : (slots p keys).length = keys.length :=
-  fill_count _ keys
+/-- One slot, and so one cached driving step, per key: `slots` is a `map`. The content is in
+    `shapes_bound`, which bounds the number of keys by the program and the initial term. -/
+theorem slots_count (p : Prog) (keys : List Tm) : (slots p keys).length = keys.length := by
+  simp [slots]
 
 /-- Bind cut pieces in the residual call. Each binding of a rooted pattern is a proper
     subterm, so the input term's own size covers all nested cuts. Original calls in a
@@ -751,6 +748,33 @@ theorem noFiniteKeys (k : Nat) (key : Nat → Fin k) (query : Fin k → Nat → 
   simp at bound
   omega
 
+/-- `Returns` determines the returned term. -/
+theorem returns_unique {t u w : Tm} (a : Returns t u) (b : Returns t w) : u = w := by
+  obtain ⟨k,hk⟩ := a
+  obtain ⟨j,hj⟩ := b
+  obtain ⟨c,hc⟩ := hk (max k j) (Nat.le_max_left ..)
+  obtain ⟨d,hd⟩ := hj (max k j) (Nat.le_max_right ..)
+  rw [hc] at hd
+  exact (Prod.mk.inj (Option.some.inj hd)).1
+
+/-- The same obstruction on the source program under `Positive.whnf`: no map from the length
+    `n` of the first block into a finite set determines, for every length `m` of the second
+    block, whether `walkSyntax` on `probeWord n m` returns `Fold` or `End`. The counting part
+    is the pigeonhole argument of `noFiniteKeys`; `probe_returns` supplies the program. -/
+theorem noFiniteKeys_walker (k : Nat) (key : Nat → Fin k) (query : Fin k → Nat → Bool) :
+    ¬ (∀ n m, ∃ cs, Returns (walkSyntax.subst [("i",word (probeWord n m)), ("x",atom "X")])
+        (node (if query (key n) m then "Fold" else "End") cs)) := by
+  intro h
+  apply noFiniteKeys k key query
+  intro n m
+  obtain ⟨cs,a⟩ := h n m
+  obtain ⟨ds,b⟩ := probe_returns n m
+  have eq := returns_unique a b
+  rw [probe_observation]
+  cases q : query (key n) m <;> by_cases le : m ≤ n <;> simp [q,le,node] at eq ⊢
+
+#print axioms noFiniteKeys_walker
+
 /-! ## A hand-derived separation for syntaxWalker
 
 In the first L phase the visited depths form [0,n]. During the first R phase a pointer into
@@ -822,9 +846,9 @@ def examples : List (Prog × Tm × List Subst) :=
    (walker,walkL0,wordInputs "i" 6), (walkerForced,walkL0,wordInputs "i" 6),
    (syntaxWalker,walkSyntax,syntaxInputs)]
 
-#eval modeList.map fun m => examples.map fun (p,t,inputs) =>
+#guard modeList.all fun m => examples.all fun (p,t,inputs) =>
   (specialize m p t).any fun r => onInputs p t r inputs
-#eval examples.map fun (p,t,inputs) => onInputs p t (compile p t) inputs
+#guard examples.all fun (p,t,inputs) => onInputs p t (compile p t) inputs
 
 #guard onInputs syntaxWalker walkSyntax (separated,separatedEntry) syntaxInputs
 
