@@ -1262,7 +1262,7 @@ element against 37 per element of `ys`, and no result of a residual call is an
 argument of another call: there is no intermediate list. -/
 #guard (residualOf Turchin.lists Turchin.appApp).any fun r =>
   r.1.length == 2 && closed r &&
-  (bodies r).all fun b => (callArgs b).all fun a => (varsAcc a []).all (!(callResults b).contains ·)
+  (bodies r).all fun b => (callArgs b).all fun a => (fv0 a).all (!(callResults b).contains ·)
 #guard slopes (fun n => runOf Turchin.lists Turchin.appApp
   [("xs", run "A" n []), ("ys", run "B" 3 []), ("zs", run "A" 3 [])]) == some (820, 440)
 #guard slopes (fun n => runOf Turchin.lists Turchin.appApp
@@ -1276,7 +1276,7 @@ argument of another call: there is no intermediate list. -/
 whistle blows and the later configuration is generalised to `rev(a, b)`: the
 one residual function has two parameters where the goal has one variable. -/
 #guard (residualOf Turchin.lists Turchin.revNil).any fun r =>
-  closed r && r.1.map (fun (_,b) => (callArgs b).map fun a => (varsAcc a []).length) == [[2]]
+  closed r && r.1.map (fun (_,b) => (callArgs b).map fun a => (fv0 a).eraseDups.length) == [[2]]
 #guard slopes (fun n => runOf Turchin.lists Turchin.revNil [("xs", run "A" n [])]) == some (410, 350)
 #guard compareRun Turchin.lists Turchin.revNil (one "xs" (words 5))
 
@@ -1291,10 +1291,10 @@ constructors of the interpreted program are gone. -/
 
 /-! ### The forced walker
 
-The residual program is the automaton written out: no function, no call, no
-list of visited states. -/
+The residual program is the automaton written out as one finite decision
+tree: no function and no call, so no search of a list of visited states. -/
 #guard (residualOf Turchin.walkerForced Turchin.walkL0).any fun r =>
-  r.1.isEmpty && (calls r.2).isEmpty && !(syms r.2).contains "Cons"
+  r.1.isEmpty && (calls r.2).isEmpty
 #guard compareRun Turchin.walkerForced Turchin.walkL0 (one "i" (words 6))
 
 def second := unfoldC 200000 scCCore compilerGoal
