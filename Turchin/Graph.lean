@@ -76,6 +76,72 @@ theorem test (a : TestSite p s) (b : TestSite q t) (hx : a.x = b.x) (hb : a.oper
   · exact no n hyp ρ hv
   · exact yes (mayBeAtom_of_test _ _ hk) n hyp ρ hv
 
+/-- A test known to have failed: at the environment in hand, `x` against `operand` is not a
+    pair of equal atoms. This is the negative information of a `no` branch. -/
+abbrev Fact := String × Tm
+
+def Holds (fs : List Fact) (ρ : Env) : Prop :=
+  ∀ f ∈ fs, dataTest (ρ f.1) (f.2.inst ρ) = some false
+
+/-- `Claim` restricted to the environments in which every recorded test fails. The back
+    edges in `g` stay unconditional. -/
+def ClaimF (fs : List Fact) (p q : Prog) (g : Graph) (paid : Bool) (s t : Tm) : Prop :=
+  ∀ n, (∀ z ∈ g, NodeOK p q n z.1 z.2) → ∀ ρ : Env, (∀ x, PartialData (ρ x)) → Holds fs ρ →
+    Sim false p q (clock paid n) (s.inst ρ) (t.inst ρ)
+
+theorem ClaimF.of_claim (h : Claim p q g paid s t) : ClaimF fs p q g paid s t :=
+  fun n hyp ρ hv _ => h n hyp ρ hv
+
+theorem ClaimF.to_claim (h : ClaimF [] p q g paid s t) : Claim p q g paid s t :=
+  fun n hyp ρ hv => h n hyp ρ hv (fun _ mem => nomatch mem)
+
+theorem leftF (u : Reduct p s) (h : ClaimF fs p q g true u.val t) : ClaimF fs p q g paid s t :=
+  fun n hyp ρ hv hf => Sim.mono (clock_le paid n) ((u.property ρ).left (h n hyp ρ hv hf))
+
+theorem rightF (u : Reduct q t) (h : ClaimF fs p q g paid s u.val) : ClaimF fs p q g paid s t :=
+  fun n hyp ρ hv hf => (u.property ρ).right (h n hyp ρ hv hf)
+
+/-- A source test that an enclosing `no` branch has already decided. -/
+theorem decideL (a : TestSite p s) (mem : (a.x,a.operand) ∈ fs)
+    (h : ClaimF fs p q g true a.no t) : ClaimF fs p q g paid s t := by
+  intro n hyp ρ hv hf
+  have c : Contracts p (s.inst ρ) (a.no.inst ρ) := a.contract ρ false (hf _ mem)
+  exact Sim.mono (clock_le paid n) (c.left (h n hyp ρ hv hf))
+
+/-- The same on the residual side. -/
+theorem decideR (b : TestSite q t) (mem : (b.x,b.operand) ∈ fs)
+    (h : ClaimF fs p q g paid s b.no) : ClaimF fs p q g paid s t := by
+  intro n hyp ρ hv hf
+  have c : Contracts q (t.inst ρ) (b.no.inst ρ) := b.contract ρ false (hf _ mem)
+  exact c.right (h n hyp ρ hv hf)
+
+/-- `test`, recording in the `no` branch that the test failed. -/
+theorem testF (a : TestSite p s) (b : TestSite q t) (hx : a.x = b.x) (hb : a.operand = b.operand)
+    (yes : mayBeAtom a.operand → Claim p q g true a.yes b.yes)
+    (no : ClaimF ((a.x,a.operand) :: fs) p q g true a.no b.no) : ClaimF fs p q g paid s t := by
+  intro n hyp ρ hv hf
+  apply if_returns
+  intro hs
+  obtain ⟨k,hk⟩ := Option.isSome_iff_exists.mp (a.defined ρ hv hs)
+  have l := a.contract ρ k hk
+  have r := b.contract ρ k (hx ▸ hb ▸ hk)
+  apply Sim.mono (clock_le paid n)
+  apply l.left
+  apply r.right
+  cases k
+  · refine no n hyp ρ hv (fun f mem => ?_)
+    rcases List.mem_cons.mp mem with rfl | old
+    · exact hk
+    · exact hf f old
+  · exact yes (mayBeAtom_of_test _ _ hk) n hyp ρ hv
+
+def findFact (x : String) (b : Tm) : (fs : List Fact) → Option (PLift ((x,b) ∈ fs))
+  | [] => none
+  | f :: fs =>
+    if h : f.1 = x ∧ (f.2 == b) = true then
+      some ⟨by rw [← h.1,← eq_of_beq h.2]; exact .head _⟩
+    else (findFact x b fs).map fun m => ⟨.tail _ m.down⟩
+
 theorem constructors (len : as.length = bs.length)
     (hs : Pairs (Claim p q g paid) as bs) : Claim p q g paid (.app (.con c) as) (.app (.con c) bs) := by
   intro n hyp ρ hv

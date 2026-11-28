@@ -12,9 +12,13 @@ private def pairsEvidence {R : Tm → Tm → Prop} (f : ∀ a b, Evidence (R a b
     return ⟨.cons h.down hs.down⟩
   | _,_ => none
 
-abbrev Prover (p q : Prog) (g : Graph) := ∀ (paid : Bool) (s t : Tm), Evidence (Claim p q g paid s t)
+abbrev PlainProver (p q : Prog) (g : Graph) :=
+  ∀ (paid : Bool) (s t : Tm), Evidence (Claim p q g paid s t)
 
-private def foldTo (next : Prover p q g) (s t : Tm) (z : {z // z ∈ g}) :
+abbrev Prover (p q : Prog) (g : Graph) :=
+  ∀ (fs : List Fact) (paid : Bool) (s t : Tm), Evidence (ClaimF fs p q g paid s t)
+
+private def foldTo (next : PlainProver p q g) (s t : Tm) (z : {z // z ∈ g}) :
     Evidence (Claim p q g true s t) := show Option _ from do
   let m ← instanceOf s t z.val
   let args ← allEvidence m.keys (fun x => next true (m.lhs.read x) (m.rhs.read x))
@@ -42,67 +46,83 @@ private theorem dead (hc : isCall s) (stuck : drive p 0 s.size s = .stuck) : Cla
   exact False.elim live
 
 /-- Search depth bounds validation work. A conjectured instance must match both
-    terms and recursively validate every pair of actual arguments. -/
+    terms and recursively validate every pair of actual arguments.
+
+    `fs` lists the tests that failed on the way to this node. It is extended in the `no`
+    branch of a test, kept across contractions on either side, and used to contract a
+    repeated test without a partner on the other side (`decideL`, `decideR`). Every other
+    rule starts its premises with no facts. -/
 def prove (p q : Prog) (g : Graph) (origLeft : Bool) : Nat → Prover p q g
-  | 0, _, _, _ => none
-  | fuel+1, paid, s, t => show Option _ from do
+  | 0, _, _, _, _ => none
+  | fuel+1, fs, paid, s, t => show Option _ from do
     let next := prove p q g origLeft fuel
+    let plain : PlainProver p q g := fun paid s t =>
+      (next [] paid s t).map fun h => ⟨h.down.to_claim⟩
     match es : s, et : t with
     | .var x,.var y =>
-      if h : x = y then return ⟨by rw [es,et,← h]; exact var_same x⟩ else none
+      if h : x = y then return ⟨.of_claim (by rw [es,et,← h]; exact var_same x)⟩ else none
     | .app (.con c) as,.app (.con d) bs =>
       if h : c = d then
-        let ps ← pairsEvidence (next paid) as bs
-        return ⟨by rw [es,et,← h]; exact constructors ps.down.length_eq ps.down⟩
+        let ps ← pairsEvidence (plain paid) as bs
+        return ⟨.of_claim (by rw [es,et,← h]; exact constructors ps.down.length_eq ps.down)⟩
       else none
     | _,_ =>
       if hp : paid = true then
-        if let some result := g.attach.findSome? (foldTo next s t) then
-          return ⟨hp ▸ result.down⟩
+        if let some result := g.attach.findSome? (foldTo plain s t) then
+          return ⟨.of_claim (hp ▸ result.down)⟩
       let a ← site p s
       let b ← site q t
       let ra := a.reduce
       let rb := b.reduce
       if origLeft then
         if let some u := ra then
-          let h ← next true u.val t
-          return ⟨left u h.down⟩
+          let h ← next fs true u.val t
+          return ⟨leftF u h.down⟩
       if let some u := rb then
         if !(u.val == t) then
-          let h ← next paid s u.val
-          return ⟨right u h.down⟩
+          let h ← next fs paid s u.val
+          return ⟨rightF u h.down⟩
       if let some u := ra then
-        let h ← next true u.val t
-        return ⟨left u h.down⟩
+        let h ← next fs true u.val t
+        return ⟨leftF u h.down⟩
+      if let some l := asTest a then
+        if let some m := findFact l.x l.operand fs then
+          let h ← next fs true l.no t
+          return ⟨decideL l m.down h.down⟩
+      if let some r := asTest b then
+        if let some m := findFact r.x r.operand fs then
+          let h ← next fs paid s r.no
+          return ⟨decideR r m.down h.down⟩
       if let some l := asTest a then
         if let some r := asTest b then
           if hx : l.x = r.x then
             if hb : l.operand == r.operand then
               let yes ← (if possible : mayBeAtom l.operand then
-                (next true l.yes r.yes).map (fun he => ⟨fun _ => he.down⟩)
+                (plain true l.yes r.yes).map (fun he => ⟨fun _ => he.down⟩)
                 else some ⟨fun h => False.elim (possible h)⟩ :
                 Evidence (mayBeAtom l.operand → Claim p q g true l.yes r.yes))
-              let no ← next true l.no r.no
-              return ⟨test l r hx (eq_of_beq hb) yes.down no.down⟩
+              let no ← next ((l.x,l.operand) :: fs) true l.no r.no
+              return ⟨testF l r hx (eq_of_beq hb) yes.down no.down⟩
       if let some cv := caseCover p s t a fuel then
-        let hs ← allEvidence cv.goals (fun z => next paid z.1 z.2)
-        return ⟨cover cv hs.down⟩
+        let hs ← allEvidence cv.goals (fun z => plain paid z.1 z.2)
+        return ⟨.of_claim (cover cv hs.down)⟩
       if hc : isCall s then
         match h : drive p 0 s.size s with
-        | .stuck => return ⟨dead hc h⟩
+        | .stuck => return ⟨.of_claim (dead hc h)⟩
         | _ => pure ()
       match es : s, et : t with
       | .app .ifEq [a,b,c,d],.app .ifEq [w,x,y,z] =>
-        let ha ← next paid a w
-        let hb ← next paid b x
-        let hc ← next paid c y
-        let hd ← next paid d z
-        return ⟨by rw [es,et]; exact tests ha.down hb.down hc.down hd.down⟩
+        let ha ← plain paid a w
+        let hb ← plain paid b x
+        let hc ← plain paid c y
+        let hd ← plain paid d z
+        return ⟨.of_claim (by rw [es,et]; exact tests ha.down hb.down hc.down hd.down)⟩
       | _,_ => none
 
 def certify (fuel : Nat) (p q : Prog) (g : Graph) (origLeft : Bool) :
     Evidence (∀ z ∈ g, ∀ n, NodeOK p q n z.1 z.2) := show Option _ from do
-  let h ← allEvidence g (fun z => prove p q g origLeft fuel false z.1 z.2)
+  let h ← allEvidence g (fun z =>
+    (prove p q g origLeft fuel [] false z.1 z.2).map fun h => ⟨h.down.to_claim⟩)
   return ⟨close h.down⟩
 
 end Turchin.Graph
