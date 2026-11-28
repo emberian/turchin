@@ -373,6 +373,8 @@ def kList : Term → List Term
   | cell f rest => f :: kList rest
   | _ => []
 
+def tuple (xs : List Term) := xs.foldr cell unit
+
 def frame (tag : String) (code slots : Term) := cell (stat (cell (atom tag) code)) slots
 
 def trim (xs : List String) (env : Term) : Term :=
@@ -463,11 +465,11 @@ partial def advance (p : Term) (s : State) : Machine Outcome := do
     | var (d+1) x => ret (lit (var (d+1) x))
     | op (d+1) g a => ret (lit (op (d+1) g a))
     | op 0 "K" a => ret (lit a)
-    | cell a b => push a (frame "cellL" b (trim (fv0 b) env))
+    | cell a b => push a (frame "cellL" b env)
     | op 0 "prim" (cell (data (.sym g)) a) => push a (frame "prim" (atom g) unit)
-    | op 0 "if" (cell t (cell l r)) => push t (frame "if" (cell l r) (trim (fv0 l ++ fv0 r) env))
+    | op 0 "if" (cell t (cell l r)) => push t (frame "if" (cell l r) env)
     | op 0 "let" (cell (data (.sym x)) (cell rhs body)) =>
-      push rhs (frame "let" (cell (atom x) body) (trim ((fv0 body).filter (· != x)) env))
+      push rhs (frame "let" (cell (atom x) body) env)
     | op 0 "call" (cell (data (.sym f)) a) => push a (frame "call" (atom f) unit)
     | e => return .stuck e
   | none =>
@@ -564,6 +566,20 @@ def reach (defs : List (String × String × Term)) (roots : List String) : List 
     seen := grown
   return seen
 
+/-- A frame keeps the whole environment of its code. In a configuration only
+the variables that code mentions count. -/
+def trimFrame : Term → Term
+  | cell (op 0 "#" (cell (data (.sym tag)) code)) env =>
+    let keep := match tag, code with
+      | "cellL", b => some (fv0 b)
+      | "if", cell l r => some (fv0 l ++ fv0 r)
+      | "let", cell (data (.sym x)) body => some ((fv0 body).filter (· != x))
+      | _, _ => none
+    match keep with
+    | some xs => frame tag code (trim xs env)
+    | none => frame tag code env
+  | fr => fr
+
 def waits (k : Term) : List String := (kList k).filterMap fun
   | cell (op 0 "#" (cell (data (.sym "wait")) _)) (var 0 d) => some d
   | _ => none
@@ -571,10 +587,11 @@ def waits (k : Term) : List String := (kList k).filterMap fun
 /-- The configuration as one term, and its bound variables (postponed calls
 and the variables that `wait` frames will replace). -/
 def mkKey (f : String) (arg : Term) (s : State) : Term × List String :=
-  let live := reach s.defs (varsAcc (cell arg s.k) [])
+  let k := tuple ((kList s.k).map trimFrame)
+  let live := reach s.defs (varsAcc (cell arg k) [])
   let ds := s.defs.filter fun (d,_,_) => live.contains d
   let table := ds.foldr (fun (d,g,vb) acc => cell (cell (v d) (cell (stat (atom g)) vb)) acc) unit
-  (norm (cell (stat (atom f)) (cell arg (cell s.k table))), ds.map (·.1) ++ waits s.k)
+  (norm (cell (stat (atom f)) (cell arg (cell k table))), ds.map (·.1) ++ waits s.k)
 
 partial def unTable (t : Term) : List (String × String × Term) :=
   match parts t with
@@ -683,8 +700,6 @@ def foldTo (n : Node) (key : Term) (bound : List String) : Option (List Term) :=
     if n.bound.contains x then (match u with | var 0 y => bound.contains y | _ => false)
     else !hasStat u && (varsAcc u []).all (!bound.contains ·)
   if ok then some (n.params.map fun x => (θ.lookup x).getD (v x)) else none
-
-def tuple (xs : List Term) := xs.foldr cell unit
 
 /-- A residual function receives its parameters as one spine without a
 terminator: a single parameter is the argument itself. -/
@@ -1282,14 +1297,12 @@ list of visited states. -/
   r.1.isEmpty && (calls r.2).isEmpty && !(syms r.2).contains "Cons"
 #guard compareRun Turchin.walkerForced Turchin.walkL0 (one "i" (words 6))
 
-def second := scC 3000000 scCCore compilerGoal
-
-#eval second.map fun (q,t) => (size t, q.length, q.map fun (_,b) => size b)
+def second := unfoldC 200000 scCCore compilerGoal
 
 private def compileAndRun (residual : Prog × Term) (source : Turchin.Tm) : Bool := Id.run do
   let some ast := passive source | return false
-  let (q,r) := residual
-  let some (cell modCode output) := eval 4000000 q r (bind (atom "src") ast unit)
+  let (core,r) := residual
+  let some (cell modCode output) := eval 4000000 (link core r) r (bind (atom "src") ast unit)
     | return false
   let some (_,direct) := unfoldC 200000 interpC (fromSGJ (Turchin.call "int" [source,Turchin.v "x"]))
     | return false
@@ -1307,7 +1320,7 @@ private def projectionsWork : Bool := Id.run do
   return [Turchin.atom "X", .app (.con "Lit") [numeral 3], Turchin.src,
     .app (.con "Add") [Turchin.src,Turchin.src]].all (compileAndRun result)
 
-#eval projectionsWork
+#guard projectionsWork
 
 -- Positive information is observable in the emitted syntax.
 #guard (scC 100 [] (branch (eq (v "x") (atom "A")) (v "x") (v "z"))).map Prod.snd ==
