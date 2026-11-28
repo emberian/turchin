@@ -3,10 +3,11 @@ import Turchin.Trace
 
 /-! The second projection on `interp` without `templateRules`.
 
-  SepSelf <outer: plain|cut> <visit budget> [log width] [log entries]
+  SepSelf <outer: plain|cut|cutmemo> <visit budget> [log width] [log entries]
 
 `plain`: the outer supercompiler makes the decisions of `Positive.supercompileFixed`.
-`cut`: in addition it cuts the stack at an embedded ancestor (`Trace.cutStack`). -/
+`cut`: in addition it cuts the stack at an embedded ancestor (`Trace.cutStack`).
+`cutmemo`: and folds to finished configurations that are not ancestors. -/
 
 open Turchin Turchin.Onion Turchin.CoreDSL
 
@@ -42,7 +43,7 @@ def main (args : List String) : IO UInt32 := do
       if !ok then bad := bad + 1
       IO.println s!"first level {if ok then "ok  " else "FAIL"} {name}: {out.1.length} rules, {out.2.pp}"
   (← IO.getStdout).flush
-  let (res, k) := Trace.run budget prog (goal (v "src")) width logMax (outer == "cut")
+  let (res, k) := Trace.run budget prog (goal (v "src")) width logMax (outer != "plain") (outer == "cutmemo")
   for l in k.log do IO.println l
   IO.println s!"outer ({outer}): {k.summary}"
   match res with

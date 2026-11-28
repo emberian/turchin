@@ -19,6 +19,11 @@ structure Stats where
       the evaluation path, cut the stack there and keep the context's own arguments. -/
   stackSplit : Bool := false
   cuts : Nat := 0
+  /-- Also fold to a finished configuration that is not an ancestor, when the current one is a
+      renaming of it and its residual function is still among the definitions. -/
+  memo : Bool := false
+  done : List (Tm × String × List String) := []
+  reused : Nat := 0
 
 abbrev TM := StateT St (ExceptT Exn (StateM Stats))
 
@@ -74,6 +79,15 @@ partial def sc (p : Prog) (width : Nat) : List Entry → Tm → TM Tm
         stat fun k => { k with folds := k.folds + 1 }
         let args ← e.params.mapM fun x => sc p width hist ((θ.lookup x).getD (.var x))
         return .app (.fn e.fname) args
+      if (← stats).memo && global then
+        let defs := (← get).defs
+        let hit := (← stats).done.findSome? fun (u, fname, params) =>
+          match matchTm u t [] with
+          | some θ => if isRenaming θ && defs.any (·.name == fname) then some (fname, params, θ) else none
+          | none => none
+        if let some (fname, params, θ) := hit then
+          stat fun k => { k with reused := k.reused + 1 }
+          return .app (.fn fname) (params.map fun x => (θ.lookup x).getD (.var x))
       if let some e := (if global then findWhistle hist t else none) then
         let visits := (← stats).visits
         if (← stats).stackSplit then
@@ -134,6 +148,7 @@ partial def sc (p : Prog) (width : Nat) : List Entry → Tm → TM Tm
           for (c, ys, ta) in alts do
             let r ← sc p width hist' ta
             emit { name := gname, pat := some (c, ys), params := others, body := r }
+          stat fun k => { k with done := (t, gname, x :: others) :: k.done }
           return .app (.fn gname) (.var x :: others.map .var)
         | _ => pure t
       tryCatch run fun
@@ -147,13 +162,13 @@ partial def sc (p : Prog) (width : Nat) : List Entry → Tm → TM Tm
         | e => throw e
 
 /-- The result, if the visit budget sufficed, and the statistics either way. -/
-def run (budget : Nat) (p : Prog) (t : Tm) (width := 200) (logMax := 40) (stackSplit := false) :
+def run (budget : Nat) (p : Prog) (t : Tm) (width := 200) (logMax := 40) (stackSplit := false) (memo := false) :
     Option (Prog × Tm) × Stats :=
-  match ((sc p width [] t).run { dynamicTests := true }).run.run { budget, logMax, stackSplit } with
+  match ((sc p width [] t).run { dynamicTests := true }).run.run { budget, logMax, stackSplit, memo } with
   | (.ok (r, st), k) => (some (st.defs.reverse, r), k)
   | (.error _, k) => (none, k)
 
 def Stats.summary (k : Stats) : String :=
-  s!"visits {k.visits} folds {k.folds} splits {k.splits} rollbacks {k.rollbacks} cuts {k.cuts} maxSize {k.maxSize}"
+  s!"visits {k.visits} folds {k.folds} splits {k.splits} rollbacks {k.rollbacks} cuts {k.cuts} reused {k.reused} maxSize {k.maxSize}"
 
 end Turchin.Trace
