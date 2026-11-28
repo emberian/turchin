@@ -633,4 +633,40 @@ def interp : Prog :=
 def src : Tm := .app (.con "Add") [atom "X", .app (.con "Add") [atom "X", .app (.con "Lit") [.app (.con "S") [atom "Z"]]]]
 #eval IO.println (showSc interp (call "int" [src, v "x"]))
 
+/-! ## The obstacle to self-application, at the size of fourteen rules
+
+`walk` runs a known three-state machine (`next`) on an unknown input and, like a supercompiler, keeps
+the list of states it has been in and stops when the current state is in the list. Everything about
+the list is determined by the machine: the best residual program is a three-state automaton with no
+list in it. What comes out instead: `walk(bs, next(L0, b), L0 : Nil)` embeds the root
+`walk(i, L0, Nil)` (`L0` by diving into `next(L0, b)`, `Nil` by diving into `L0 : Nil`), the root is
+generalised to `walk(i, _l, _hist)`, and the residual program carries the state and the list as
+unknowns and searches the list at run time. -/
+
+def walker : Prog :=
+  [ { name := "mem", pat := some ("Nil", []), params := ["x"], body := atom "False" }
+  , { name := "mem", pat := some ("Cons", ["h", "t"]), params := ["x"],
+      body := .app .ifEq [v "x", v "h", atom "True", call "mem" [v "t", v "x"]] }
+  , { name := "next", pat := some ("L0", []), params := ["b"],
+      body := .app .ifEq [v "b", atom "A", atom "L1", atom "L2"] }
+  , { name := "next", pat := some ("L1", []), params := ["b"],
+      body := .app .ifEq [v "b", atom "A", atom "L2", atom "L0"] }
+  , { name := "next", pat := some ("L2", []), params := ["b"], body := atom "L2" }
+  , { name := "walk", pat := none, params := ["i", "l", "hist"],
+      body := call "seen" [call "mem" [v "hist", v "l"], v "i", v "l", v "hist"] }
+  , { name := "seen", pat := some ("True", []), params := ["i", "l", "hist"],
+      body := .app (.con "Fold") [v "l"] }
+  , { name := "seen", pat := some ("False", []), params := ["i", "l", "hist"],
+      body := call "input" [v "i", v "l", v "hist"] }
+  , { name := "input", pat := some ("Nil", []), params := ["l", "hist"], body := atom "End" }
+  , { name := "input", pat := some ("Cons", ["b", "bs"]), params := ["l", "hist"],
+      body := call "walk" [v "bs", call "next" [v "l", v "b"], cons (v "l") (v "hist")] } ]
+
+def walkL0 : Tm := call "walk" [v "i", atom "L0", nil]
+#eval IO.println (showSc walker walkL0)
+#eval agree walker walkL0 ["i"] 6
+
+-- Number of rules: residual against original.
+#eval (supercompile 200 walker walkL0).map fun (p', _) => (p'.length, walker.length)
+
 end Turchin
