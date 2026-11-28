@@ -615,6 +615,41 @@ partial def embeds (a b : Term) : Bool :=
     | some (l,r) => embeds a l || embeds a r
     | none => false
 
+/-- The number of leading fields of its argument that a function body projects:
+its arity under the tuple convention, `0` when it never takes `arg` apart. -/
+def argDepth : Term → Nat
+  | op 0 "prim" (cell (data (.sym g)) a) =>
+    let rec spine : Term → Option Nat
+      | var 0 "arg" => some 0
+      | op 0 "prim" (cell (data (.sym "right")) b) => (spine b).map (· + 1)
+      | _ => none
+    match g, spine a with
+    | "left", some i => i + 1
+    | "right", some i => i + 1
+    | _, _ => argDepth a
+  | cell a b => max (argDepth a) (argDepth b)
+  | op 0 "K" _ => 0
+  | op 0 _ a => argDepth a
+  | _ => 0
+
+/-- The whistle on configurations of one function: the first `n` fields of the
+argument are compared field by field, the rest of the argument, the stack and
+the postponed calls as whole terms. For a fixed function this is a product of
+finitely many embeddings. -/
+def whistle (n : Nat) (a b : Term) : Bool :=
+  let rec fields : Nat → Term → Term → Bool
+    | 0, a, b => embeds a b
+    | n+1, a, b =>
+      match parts a, parts b with
+      | some (a1,a2), some (b1,b2) => embeds a1 b1 && fields n a2 b2
+      | _, _ => embeds a b
+  match parts a, parts b with
+  | some (f, a'), some (g, b') =>
+    f == g && match parts a', parts b' with
+      | some (x, k), some (y, l) => fields n x y && embeds k l
+      | _, _ => false
+  | _, _ => false
+
 structure MsgSt where
   fresh : String
   /-- `(a, b, x)`: the variable `x` stands for `a` on the left and `b` on the right. -/
@@ -637,7 +672,8 @@ structure Node where
   key : Term
   params : List String
   bound : List String
-  depth : Nat
+  /-- Number of frames. -/
+  stack : Nat
 
 /-- The arguments with which a configuration is a call of the node's residual
 function. A parameter stands for a value in which nothing is pending. -/
@@ -650,12 +686,34 @@ def foldTo (n : Node) (key : Term) (bound : List String) : Option (List Term) :=
 
 def tuple (xs : List Term) := xs.foldr cell unit
 
-/-- A residual function receives its parameters as one spine. -/
-def unpack : List String → Term → Term
-  | [], body => body
-  | [x], body => letE x (prim "left" (v "arg")) body
-  | x :: xs, body =>
-    letE x (prim "left" (v "arg")) (letE "arg" (prim "right" (v "arg")) (unpack xs body))
+/-- A residual function receives its parameters as one spine without a
+terminator: a single parameter is the argument itself. -/
+def pack : List Term → Term
+  | [] => unit
+  | [x] => x
+  | x :: xs => cell x (pack xs)
+
+def unpack (params : List String) (body : Term) : Term :=
+  let rec go : List String → Term → Term
+    | [], _ => body
+    | [x], rest => letE x rest (go [] rest)
+    | x :: xs, rest => letE x (prim "left" rest) (go xs (prim "right" rest))
+  go params (v "arg")
+
+def occurs (x : String) : Term → Nat
+  | var 0 y => if x == y then 1 else 0
+  | cell a b => occurs x a + occurs x b
+  | op 0 "K" _ => 0
+  | op 0 _ a => occurs x a
+  | _ => 0
+
+/-- Substitution in residual code, where a cell is an expression. -/
+def substE (x : String) (u : Term) : Term → Term
+  | var 0 y => if x == y then u else var 0 y
+  | cell a b => cell (substE x u a) (substE x u b)
+  | op 0 "K" a => op 0 "K" a
+  | op 0 k a => op 0 k (substE x u a)
+  | t => t
 
 /-- `nodes`: every recorded configuration whose residual body is complete,
 with that body. Only those in `used` reach the residual program. -/
@@ -691,7 +749,11 @@ partial def finish (p : Term) (hist : List Node) : Outcome → G Term
       else return letE x rhs (← finish p hist next)
     | _, _ =>
       let r ← finish p hist next
-      return if spare && !(fv0 r).contains x then r else letE x rhs r
+      -- A primitive named for one use goes back to its place of use.
+      return match occurs x r, rhs with
+        | 0, _ => if spare then r else letE x rhs r
+        | 1, op 0 "prim" _ => substE x rhs r
+        | _, _ => letE x rhs r
 
 /-- A final value names every postponed call it still mentions. -/
 partial def settle (p : Term) (hist : List Node) (s : State) : G Term := do
@@ -738,7 +800,7 @@ partial def runCall (p : Term) (hist : List Node) (f : String) (arg : Term) (s :
     let (key, bound) := mkKey f arg s
     if let some (n, args) := hist.findSome? fun n => (foldTo n key bound).map (n, ·) then
       modify fun g => { g with used := n.name :: g.used }
-      return invoke n.name (tuple args)
+      return invoke n.name (pack args)
     -- A completed configuration elsewhere in the graph: the same one up to renaming.
     let twin := (← get).nodes.findSome? fun (n, _) =>
       match foldTo n key bound with
@@ -746,7 +808,7 @@ partial def runCall (p : Term) (hist : List Node) (f : String) (arg : Term) (s :
       | none => none
     if let some (n, args) := twin then
       modify fun g => { g with used := n.name :: g.used }
-      return invoke n.name (tuple args)
+      return invoke n.name (pack args)
     -- The body of a residual function may rely on its configuration only, so
     -- what was learnt about primitives outside it is dropped here.
     let record : G Term := do
@@ -756,9 +818,9 @@ partial def runCall (p : Term) (hist : List Node) (f : String) (arg : Term) (s :
       let node : Node := ⟨name, key, params, bound, (kList s.k).length⟩
       let r ← runState p (node :: hist) { enter with memo := [] }
       modify fun g => { g with nodes := (node, unpack params r) :: g.nodes }
-      if (← get).used.contains name then return invoke name (tuple (params.map v))
+      if (← get).used.contains name then return invoke name (pack (params.map v))
       else return r
-    let some anc := hist.find? fun n => embeds n.key key | record
+    let some anc := hist.find? fun n => whistle (argDepth body) n.key key | record
     let (g, ms) := msgT anc.key key { fresh := s.fresh, pairs := [] }
     let isBound (t : Term) := match t with
       | var 0 y => bound.contains y
@@ -791,7 +853,7 @@ partial def runCall (p : Term) (hist : List Node) (f : String) (arg : Term) (s :
       else
         -- A `wait` above the cut must not bind a variable used below it.
         let c := Id.run do
-          let mut c := if ks.length > anc.depth then anc.depth else 0
+          let mut c := if ks.length > anc.stack then anc.stack else 0
           for _ in [:ks.length] do
             let below := varsAcc (tuple (ks.drop c)) []
             match (ks.take c).zipIdx.find? fun (fr, _) => (waits (cell fr unit)).any below.contains with
