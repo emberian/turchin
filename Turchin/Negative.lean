@@ -10,7 +10,8 @@ while the `else`-branch learns nothing (`Positive.lean`). Consequently, the resi
 and `Scp(scCore, fab(Cons(a, xs)))` (`SelfApp.lean`) emits three consecutive `if a = A`
 tests.
 
-This module (core algorithm by Devin) threads `Restrictions := List (String × String)` — pairs `(x, c)` recording that `x`
+This module (core algorithm by Devin; the certificate at the end goes through
+`Check.checkGraph_sound`) threads `Restrictions := List (String × String)` — pairs `(x, c)` recording that `x`
 cannot evaluate to the nullary atom `c`:
 
 - **`drive`**: an equality test `x = c` (or `c = x`) with `(x, c) ∈ res` reduces
@@ -27,12 +28,13 @@ three-state KMP automaton (`_g5`, `_g11`, `_g17`, plus two forwarding f-rules: 8
 reducing total unfoldings on all 2,047 binary strings of length `≤ 10` from `50,806`
 (`Positive.compare 10`) to `38,816` (`compareNeg 10`, a `#guard` below).
 
-No theorem in this module relates the residual program to the source. The agreement with
-`naive` is the `#guard` on those 2,047 strings and nothing more. `Check.checkGraph` rejects
-this residual program (second `#guard` below): after the test `x = A` has failed, the source
-side of the next node still contains the test and the residual side does not, and the
-checker's simulation rules carry no disequalities. Certifying negative driving needs a
-checker whose claims are relative to a set of restrictions; that checker is not written.
+`negative_matcher_preserves` is about this one run: the residual program `kmpNeg` evaluates
+to `v` exactly when `naive` does, on every closing substitution of values. It is obtained by
+running `Check.checkGraph` in the kernel on the driver's own node equations. The checker
+accepts because it records a failed test in the `no` branch (`Graph.testF`) and contracts
+the repeated test on the source side alone (`Graph.decideL`). There is no theorem about
+`Negative.sc` on other inputs: `drive`'s pruning of atom clauses, `propRes` and the
+restricted fold and whistle are validated per run or not at all.
 -/
 
 namespace Turchin.Negative
@@ -251,9 +253,40 @@ def compileWithGraph (fuel : Nat) (p : Prog) (t : Tm) : Option (Prog × Tm × Li
   | .ok (r, st) => some (st.defs.reverse, r, st.entries.map Entry.goal)
   | .error _ => none
 
--- Eight rules, and the positive translation validator accepts neither the driver's own
--- node equations nor the bare root equation.
-#guard (compileWithGraph 4000 naive matchAAB).any fun (q, t, g) =>
-  q.length == 8 && !checkGraph 100 naive matchAAB q t g && !checkGraph 100 naive matchAAB q t []
+theorem compileWithGraph_eq (fuel p t) :
+    (compileWithGraph fuel p t).map (fun (q, t, _) => (q, t)) = supercompile fuel p t := by
+  unfold compileWithGraph supercompile
+  cases (sc p fuel [] [] t).run {} <;> rfl
+
+/-- The residual matcher has eight rules and the validator accepts it with the driver's own
+    node equations as hints. -/
+def matcherAccepted : Bool :=
+  match compileWithGraph 4000 naive matchAAB with
+  | none => false
+  | some (q, t, g) => q.length == 8 && checkGraph 100 naive matchAAB q t g
+
+set_option maxRecDepth 8192 in
+set_option maxHeartbeats 1600000 in
+theorem matcher_accepted : matcherAccepted = true := by decide +kernel
+
+/-- **Q4, for the pattern `AAB`.** The program that negative driving produces from the naive
+    matcher is equivalent to it in both directions, on every closing substitution. -/
+theorem negative_matcher_preserves :
+    ∃ q t, kmpNeg = some (q, t) ∧ q.length = 8 ∧
+      ∀ σ v, Closes σ matchAAB →
+        (Evaluates naive (matchAAB.subst σ) v ↔ Evaluates q (t.subst σ) v) := by
+  have ok := matcher_accepted
+  unfold matcherAccepted at ok
+  cases out : compileWithGraph 4000 naive matchAAB with
+  | none => simp [out] at ok
+  | some a =>
+    obtain ⟨q, t, g⟩ := a
+    simp only [out, Bool.and_eq_true, beq_iff_eq] at ok
+    refine ⟨q, t, ?_, ok.1, fun σ v cl => checkGraph_sound ok.2 σ v cl⟩
+    unfold kmpNeg
+    rw [← compileWithGraph_eq, out]
+    rfl
+
+#print axioms negative_matcher_preserves
 
 end Turchin.Negative
