@@ -10,29 +10,33 @@ is no longer a thought experiment. This module provides:
    for `(Prog × Tm)` pairs so that "equal up to residual function and parameter names
    and definition/clause emission order" becomes plain structural equality (`==`),
    together with idempotence and permutation/renaming invariance checks.
-2. **Automatic self-application on bounded-spine targets (SCP3 1994 without manual
+2. **Baseline bounded-spine self-application (SCP3 1994 `Fab` without manual
    translation)**: outer `supercompile` applied to `scCore` on `int(X, x)`, on
    `fab(xs)` (nothing elevated), and on `fab(Cons(a, xs))` (first symbol `a` elevated
-   to the outer level, tail `xs` kept as a lower-level `QVar`). In all three runs,
-   all **543 rules** of `scCore` disappear (`0` residual rules), and evaluating the
-   residual term at `a = A` and `a = B` yields bit-for-bit `quoteOut` of the direct
-   first-level supercompilations. The residual term tests `if a = A` three times in
-   succession — a concrete witness of missing negative information (Q4).
-3. **Three-layer X-ray of `Scp(scCore, interp)`**: a step-budgeted diagnostic tracer
-   that records the exact subterm diffs (`θa`, `θb` from `msg`) at each outer whistle
-   hit when specializing `scCore` with respect to `interp`:
-   - **Un-elevated `qsrc`**: degree-0 outer variable ranges over all quoted `Tm`s,
-     splitting into non-value `QVar` / `HFn` / `HIf` branches.
-   - **Layer 1 (`tmSize` scan)**: with elevated `encExpr(src)` or `encAddX(src)`, the
+   to the outer level, tail `xs` kept as a lower-level `QVar`). Because `fab` and
+   `QVar("xs")` are ground data to the outer supercompiler and only the single atom `a`
+   is unknown, this baseline is mostly compile-time evaluation plus one atom split: all
+   **543 rules** of `scCore` disappear (`0` residual rules), and evaluating the residual
+   term at `a = A` and `a = B` yields bit-for-bit `quoteOut` of the direct first-level
+   supercompilations. The residual term tests `if a = A` three times in succession —
+   a concrete witness of missing negative information (Q4, addressed in `Negative.lean`).
+3. **Step-budgeted X-ray of `Scp(scCore, interp)`**: a linear-budgeted diagnostic tracer
+   (`SelfApp.Xray`, threading a total node-visit budget through state rather than
+   `Positive.sc`'s per-branch tree depth) that records the exact subterm diffs (`θa`,
+   `θb` from `msg`) at each outer whistle hit when specializing `scCore` with respect
+   to `interp`:
+   - **Layer 1 (`tmSize` scan)**: with elevated `encAddX(src)` (or `encExpr(src)`), the
      outer whistle fires *before `int` unfolds a single `Add`*, inside `tmSize`
-     (`sizeAcc` traversing the unknown-size static AST `src` to compute `t.size`).
-   - **Layer 2 (`fv` scan)**: after bounding `tmSize` by a constant context depth,
-     the outer whistle fires inside `fvRev` / `containsName` scanning the static AST
-     for lower-level `QVar`s (Nemytykh 2007 Ch. 15's partial-identity scan loop).
-   - **Layer 3 (`hist` and `fresh` growth)**: after making `fvRev` subtype-aware on
-     static source constructors (`Lit`, `X`, `Add`), `scCore` finally unfolds `Add`
-     and blows the outer whistle on its own growing `hist` (`Entry` list) and `fresh`
-     counter (`B1`/`B2`).
+     (`sizeAcc` traversing the unknown-size static AST `src` to compute `t.size`, at
+     tracer step `323` on `encAddX` and `638` on `encExpr`).
+   - **Layer 2 (`fv` scan)**: after bounding `tmSize` by a constant context depth
+     (`scNoSizeScan`), the outer whistle fires at tracer step `513` on `encExpr` inside
+     `fvRev` scanning `encNat(n)` for lower-level `QVar`s (an instance of Nemytykh 2007
+     Ch. 15's partial-identity scan over unknown-size static data).
+   - **Beyond Layer 2**: after patching both scans (`scNoScan`), a 3,500-node tracer
+     budget finishes with zero whistle hits (`[]`) before reaching a second `Add`; what
+     fires next requires continuing the binding-time improvements of `scCore` rather than
+     assuming the classical `hist`/`fresh` rollback unseen.
 -/
 
 namespace Turchin
@@ -414,9 +418,12 @@ def interpElevatedExprGoal (innerFuel : Nat) : Tm :=
         qCon "Cons" [call "encExpr" [v "src"], qCon "Cons" [quoteTm (v "x"), qCon "Nil"]]]
     ]
 
--- Layer 1 (`scCore` on `Add`/`X`): first outer rollback hits `sizeAcc` scanning `encAddX(src)` at step 323.
--- Layer 2 (`scNoSizeScan` on `Lit`/`X`/`Add`): with `tmSize` bounded by 16, first outer rollback hits `fvRev` scanning `encNat(n)`.
-#eval ("Layer1_tmSize", Xray.inspectFirstHits 800 800 (scCore ++ encAddXRules) (interpElevatedAddXGoal 8))
-#eval ("Layer2_fvScan", Xray.inspectFirstHits 1500 1200 (scNoSizeScan ++ encExprRules) (interpElevatedExprGoal 8))
+-- Note: `stepNo` below is the linear node-visit count of `SelfApp.Xray.scXray`, not `Positive.sc` tree depth.
+-- Layer 1 (`scCore` on `encAddX`): first outer rollback hits `sizeAcc` at tracer step 323.
+-- Layer 2 (`scNoSizeScan` on `encExpr`): with `tmSize` bounded by 16, first outer rollback hits `fvRev` at tracer step 513.
+-- After both patches (`scNoScan` on `encAddX`), 3,500 tracer steps produce `[]` (no whistle hit yet within budget).
+#eval ("Layer1_tmSize_encAddX", Xray.inspectFirstHits 800 800 (scCore ++ encAddXRules) (interpElevatedAddXGoal 8))
+#eval ("Layer2_fvScan_encExpr", Xray.inspectFirstHits 1500 1200 (scNoSizeScan ++ encExprRules) (interpElevatedExprGoal 8))
+#eval ("AfterScanPatches_3500nodes", Xray.inspectFirstHits 3500 3000 (scNoScan ++ encAddXRules) (interpElevatedAddXGoal 8))
 
 end Turchin

@@ -19,10 +19,12 @@ followed immediately by a renaming fold on `S(m)`. That outcome is a fixed prope
    once, peels static `S`/`Z` prefixes on left operands (`Add(Lit(2), X) ↦ S(S(x))` with
    0 rules), emits one 2-clause `add` specialization per dynamic left operand passing
    only `tb.fv` (eliminating `sc`'s dead parameter on `Add(X, Lit(1))`), and calls
-   neither `embed` nor `msg`. Proved free of interpreter overhead (`compileInterp_sourceFree`)
-   for every well-formed `Expr` AST without axioms or `sorry`.
+   neither `embed` nor `msg`. `compileInterp_sourceFree` proves syntactic elimination of
+   `int`, `Lit`, `X`, and `Add` on every `IsExpr` AST (semantic equivalence with `interp`
+   is tested below and proved separately).
 2. **Object-language compiler (`compilerCore : Prog`)**: the same compiler written as
-   **51 rules** of `Positive.lean`'s core language (proved `WellFormed` and `Hygienic`),
+   **51 rules** of `Positive.lean`'s core language (proved `WellFormed` via
+   `compilerCore_wellFormed` and `#guard`-checked `Hygienic`),
    producing `quoteOut (compileInterp src)` directly under `eval`. On `x + (x + 1)` it
    takes **173 unfoldings** against `scCore`'s **14,528 unfoldings** (~84× fewer steps)
    and emits no dead parameter.
@@ -82,8 +84,9 @@ theorem okTargetHead_gFnName (idx : Nat) : okTargetHead (.fn (gFnName idx)) = tr
     injection h with hs
     have hc := congrArg String.toList hs
     simp [String.toList_append] at hc
-  · rfl
-  · rfl
+  · rename_i h; cases h
+  · rename_i h; cases h
+  · rename_i h; cases h
   · rfl
 
 def emitAddCopy (idx : Nat) (scrut tb : Tm) : Tm × Rule × Rule :=
@@ -191,7 +194,8 @@ theorem compileAux_sourceFree {e : Tm} (he : IsExpr e) :
       simp only [List.mem_cons] at hr
       rcases hr with rfl | rfl | hr2
       · refine ⟨gFnName_ne_int i2, ?_⟩
-        simp [noInterpSyntax, noInterpSyntaxList, okTargetHead, call, okTargetHead_gFnName, vars_noInterpList]
+        have hS : okTargetHead (.con "S") = true := rfl
+        simp [noInterpSyntax, noInterpSyntaxList, hS, call, okTargetHead_gFnName, vars_noInterpList]
       · exact ⟨gFnName_ne_int i2, hb.1⟩
       · exact hb.2 r hr2
 
@@ -303,7 +307,10 @@ def compilerCore : Prog :=
 
 end CoreCompiler
 
-#guard checkWellFormed compilerCore
+theorem compilerCore_wellFormed : WellFormed compilerCore := by
+  apply checkWellFormed_sound
+  decide +kernel
+
 #guard checkHygienic compilerCore (.var "x")
 
 /-! ## 3. Comparison of `compileInterp`, `compilerCore`, and `supercompile` across samples -/

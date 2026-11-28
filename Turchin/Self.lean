@@ -1148,6 +1148,10 @@ theorem checkHygienic_sound {p : Prog} {t : Tm} (h : checkHygienic p t = true) :
       simpa using hrpat y hy
 
 -- Rule count, well-formedness, and hygiene of `scCore`.
+theorem scCore_wellFormed : WellFormed scCore := by
+  apply checkWellFormed_sound
+  decide +kernel
+
 #eval (scCore.length, checkWellFormed scCore, checkHygienic scCore (.var "x"))
 
 /-! ## Running `scCore` under `eval` and comparing against `supercompile` (Q6 acceptance test) -/
