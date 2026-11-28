@@ -11,74 +11,104 @@ supercompiler was run on a supercompiler automatically in one published test ser
 four-sentence program underneath; no published run puts an interpreter there, so the second and
 third steps have, as far as the record shows, never been taken.
 
-This repository investigates why, in Lean 4.36.0 with zero external dependencies, combining an
-object-language positive supercompiler (`scCore`), machine-checked soundness and counterexample
-theorems, and empirical self-application traces.
+This repository investigates why — and carries out the second projection on `interp` together with
+its rule-by-rule diff against a hand-written target compiler — in Lean 4.36.0 with zero external
+dependencies (`30` Lean modules, zero `sorry`, zero custom axioms).
 
-## What is here (with provenance)
+## Headline results & module map (with provenance)
 
-- [`Turchin/Positive.lean`](Turchin/Positive.lean): positive supercompiler for a first-order
-  call-by-name language (`Tm`, `Rule`, `Prog`, `whnf`, `eval`, `drive`, `embed`, `msg`, `sc`), plus
-  the `AAB` matcher, `appApp`, `revNil`, `interp`, and `walker` / `walkerForced`. Extended by
-  **GPT-6.2 Astra** with `driveWith` / `supercompileFixed` repairing the dynamic equality defect
-  refuted in `Audit.lean`.
-- [`Turchin/Metacode.lean`](Turchin/Metacode.lean) (**Q7**, **Gemini 4 Carbon**): bijective base-2
-  naturals, structured names, uniform AST metacode (`quoteTm`/`unquoteTm`; sizes `[9, 51, 305, 1829]`
-  across levels `0..3` on `matchAAB`, asymptotic factor `6`), and Turchin–Nemytykh degree-indexed
-  metacode (`quoteDeg`/`unquoteDeg`; sizes `[9, 15, 17, 17]`, asymptotic factor `1`), with
-  round-trip and `isValue` theorems.
+### Self-application & metasystem transition (`Q6`, `Q7`, `Q8`, `Q10`, `Q11`, `Q14`, `Q15`)
+
 - [`Turchin/Self.lean`](Turchin/Self.lean) (**Q6**, **Gemini 4 Carbon**): `scCore`, a **543-rule**
-  implementation of `sc` in the unmodified object language of `Positive.lean` using g-function
-  A-normal form so call-by-name `eval` never duplicates thunks. Proved `WellFormed` (`scCore_wellFormed`)
-  and verified to produce bit-for-bit identical quoted output (`quoteOut (supercompile ...)`) on
-  all six `Positive.lean` benchmarks plus diverging `f(x) = f(S(x))`.
-- [`Turchin/SelfApp.lean`](Turchin/SelfApp.lean) (**Q6, Q8, Q11**, **Gemini 4 Carbon**):
-  - `canonOut`: canonical alpha-renaming and clause-order normalisation for fixed-point tests.
-  - Baseline bounded-spine self-application `Scp(scCore, ...)` on `int(X, x)`, `fab(xs)`, and SCP3's
-    elevated-head `fab(Cons(a, xs))` (0 residual rules; repeated `if a = A` tests witness missing
-    negative information).
-  - Linear-budgeted X-ray tracer (`SelfApp.Xray.scXray`) on `Scp(scCore, interp)`: catches two
-    whole-term inspection scans over static data (`tmSize` at tracer step 323 on `encAddX` / 638 on
-    `encExpr`, and `fvRev` at tracer step 513 on `scNoSizeScan + encExpr` / 1159 on `scCore +
-    encExpr`) before `scCore` ever reaches a second `Add`.
-- [`Turchin/Shapes.lean`](Turchin/Shapes.lean) (**Q8, Q9**, **GPT-6.2 Astra**): tests the three Q8
-  whistle changes plus branch-outcome propagation (reducing unmodified `walker` from 21 rules to the
-  8-rule automaton); builds the total Route D `Shapes` compiler (`fill_count` axiom-free: 6-rule
-  single-pass `AAB` matcher cutting unfoldings `66,354 → 30,159` on `{A,B}≤10` and `801 → 600` on
-  `A^200 B`; 8-rule `walker`); and proves `probe_returns` and `noFiniteKeys` on a 20-rule symbolic
-  walker (`syntaxWalker`).
-- [`Turchin/Compiler.lean`](Turchin/Compiler.lean) (**Q10**, core design and `interpLoop` analysis by
-  **Grok**; core-language `compilerCore` and syntax-elimination proof by **Gemini 4 Carbon**): the
-  target yardstick compiler for `interp`, as `compileInterp` (`compileInterp_sourceFree` proves
-  elimination of `int`/`Lit`/`X`/`Add`) and as the **51-rule** core program `compilerCore` (173
-  unfoldings vs. `scCore`'s 14,528 on `x + (x + 1)`, no `embed` or `msg`, no dead parameter).
-- [`Turchin/Audit.lean`](Turchin/Audit.lean), [`Turchin/Check.lean`](Turchin/Check.lean),
-  [`Turchin/Examples.lean`](Turchin/Examples.lean), and the simulation stack (`Reduction`,
-  `Simulation`, `Congruence`, `Instantiation`, `Contraction`, `Open`, `Branches`, `AtomTest`,
-  `Drive`, `Graph`) (**Q1, Q13**, **GPT-6.2 Astra**): `not_preserves : ¬ Preserves` refutes the
-  literal `Positive.lean` statement on a four-node term; `checkGraph_sound` and
-  `checkedCompile_preserves` prove bidirectional `Evaluates` preservation across recursive folds and
-  generalisations via clocked simulations and finite `PartialData` factorisation;
-  `Examples.published_preserves` proves kernel-checked (`decide +kernel`) preservation on all six
-  baseline benchmarks for every closing substitution.
-- [`Turchin/Need.lean`](Turchin/Need.lean) (**Q5**, **GPT-6.2 Astra**): call-by-need heap evaluator
-  with proved same-fuel agreement (`evalNeed_eq_eval`, `evalNeedC_eq_evalC`) for every program and
-  term, including exact reconstruction of the call-by-name unfolding count.
-- [`Turchin/TransientWhistle.lean`](Turchin/TransientWhistle.lean) (**Q2**, **Devin**): whistling on
-  purely transient history prefixes (`hist.takeWhile (!e.global)`) folds `f(x) = f(S(x))` and
-  `d(x) = S(d(S(x)))` while keeping all six baseline residuals identical.
-- [`Turchin/PostPass.lean`](Turchin/PostPass.lean) (**Q3**, **Devin**): monotone liveness fixpoint
-  and call-vector argument merging eliminating dead and duplicate residual parameters, with proved
-  bidirectional `Evaluates` preservation (`postPass_correct`).
-- [`Turchin/Negative.lean`](Turchin/Negative.lean) (**Q4**, core algorithm by **Devin**, adapted to
-  import `Positive.lean` by **Gemini 4 Carbon**): disequality restrictions `(x, c)` turning the
-  `AAB` residual into the state-for-state three-state KMP automaton (`38,816` vs. `50,806` steps on
-  `{A,B}≤10`).
-- [`HORSESHIT.md`](HORSESHIT.md), [`STATE.md`](STATE.md), [`DESIGNS.md`](DESIGNS.md),
-  [`QUESTIONS.md`](QUESTIONS.md), [`reviews/`](reviews/) (primary-source audit by **Kimi**, Q10
-  analysis by **Grok**, Wave 1 architectural review by **Claude**), and [`sources/`](sources/).
+  positive supercompiler written in the unmodified object language of `Positive.lean`, proved
+  `WellFormed` (`scCore_wellFormed`) and verified bit-for-bit identical (`quoteOut`) to
+  `Positive.supercompile` on all seven `matchesRef` benchmarks.
+- [`Turchin/Onion.lean`](Turchin/Onion.lean) &
+  [`reviews/wave2-onion-diff.md`](reviews/wave2-onion-diff.md) (**Q6, Q7, Q8, Q10**, **GPT-6.2
+  Astra** & **Gemini 4 Carbon**):
+  - Extends the linear-budgeted X-ray past Layer 1 (`tmSize` at step `323`) and Layer 2 (`fvRev` at
+    step `513`) to `500,000` nodes, uncovering **Layer 3**: `substTm` scanning elevated `encAddX`
+    subterms at step `13,871` and `matchApp` scanning `encNat` at step `10,426`.
+  - Builds `scBtCore` (`644` rules, `scBtCore_wellFormed`) with `QStatic` level-sealed views
+    (`fv_sealed`), context-free 1-frame driving (`frames_stuck`), binary-tree path name supplies,
+    head-keyed static history buckets ("the trick"), and structural clause-hole templates.
+  - **`generatedCompiler := supercompile 3500 (scBtCore ++ bridge exprSignature) compilerGoal`
+    terminates**, collapsing all 644 rules of `scBtCore` and all 5 rules of `interp` into a
+    **7-rule compiler** (`14` unfoldings on `x + (x + 1)` vs. `compilerCore`'s `173` and `scCore`'s
+    `14,528`), verified across all 10 `interpSamples` and diffed rule-by-rule against `compilerCore`.
+- [`Turchin/Compiler.lean`](Turchin/Compiler.lean) (**Q10**, **Grok** & **Gemini 4 Carbon**) and
+  [`Turchin/CompilerSound.lean`](Turchin/CompilerSound.lean) (**GPT-6.2 Astra**): the hand-written
+  target yardstick `compileInterp` and **51-rule** `compilerCore` (`compilerCore_wellFormed`),
+  proved both syntax-free (`compileInterp_sourceFree`) and **semantically equivalent in both
+  directions** (`compileInterp_related`, `compileInterp_preserves`, plus
+  `closed_thunk_counterexample`, `compilerCore_literal`, and `compilerCore_names`).
+- [`Turchin/SelfInterp.lean`](Turchin/SelfInterp.lean) &
+  [`reviews/wave2-q10-selfinterp.md`](reviews/wave2-q10-selfinterp.md) (**Q10 in full**, **GPT-6.2
+  Astra**): full self-interpreter `selfInterp` (`selfInterp_wellFormed`, `evalMeta_quote`) for
+  recursive `f`- and `g`-functions in the core. First-level supercompilation through `selfInterp`
+  produces kernel-certified (`certifyNative` via `checkGraph_sound`) target programs matching direct
+  supercompilation on `fab` (`3` rules), `appApp` (`6` rules, 1-pass), `revNil` (`2` rules), and
+  `matchAAB` (`9` rules positive, `8` rules KMP negative), proving that when source programs can
+  recurse arbitrarily, a specialization-preserving Stage-1 compiler must retain a termination
+  whistle (`embed` + `msg` or static shapes).
+- [`Turchin/Metacode.lean`](Turchin/Metacode.lean) (**Q7**, **Gemini 4 Carbon**): uniform AST
+  metacode (`quoteTm`, asymptotic factor $c = 6$, tower `[9, 51, 305, 1829]`) and degree-indexed
+  metacode (`quoteDeg`, factor $c = 1$, tower `[9, 15, 17, 17]`), with round-trip theorems.
+- [`Turchin/RouteC.lean`](Turchin/RouteC.lean),
+  [`reviews/wave2-framing-and-routec.md`](reviews/wave2-framing-and-routec.md), &
+  [`reviews/wave2-q15-scp4-self-driving.md`](reviews/wave2-q15-scp4-self-driving.md) (**Q14, Q15**,
+  **GPT-6.2 Astra**): degree-indexed spine core with `let` sharing (`size_quoteC : size (quoteC t)
+  = size t`, `fv0_quoteC : fv0 (quoteC t) = []`, 15-rule self-hosted bounded driver `scCCore`,
+  `#guard projectionsWork`), plus a primary-source forensic comparison of SCP4's 1998 84-page
+  self-driving printout (`F112782`/`VALUEVAR`, `F129794`/`SUBTR`, `F129851`/`THROW1`) against
+  `SelfApp.Xray`.
+- [`Turchin/SelfApp.lean`](Turchin/SelfApp.lean) (**Q6, Q8, Q11**, **Gemini 4 Carbon**): `canonOut`
+  canonicalizer, bounded-spine `Scp(scCore, fab(Cons(a, xs)))`, and `SelfApp.Xray`.
 
-## Checking the Lean code
+### Mechanised soundness, completeness, WQO, termination & optimizations (`Q1`–`Q5`, `Q8`, `Q9`, `Q13`)
+
+- [`Turchin/Positive.lean`](Turchin/Positive.lean) (extended with `supercompileFixed` by **GPT-6.2
+  Astra**), [`Turchin/Audit.lean`](Turchin/Audit.lean), [`Turchin/Check.lean`](Turchin/Check.lean),
+  [`Turchin/Examples.lean`](Turchin/Examples.lean), [`Turchin/Completeness.lean`](Turchin/Completeness.lean),
+  and the simulation stack (`Reduction`, `Simulation`, `Congruence`, `Instantiation`, `Contraction`,
+  `Open`, `Branches`, `AtomTest`, `Drive`, `Graph`) (**Q1, Q13**, **GPT-6.2 Astra**):
+  - `Audit.not_preserves : ¬ Preserves`: four-node refutation of `Positive.lean`'s literal claim.
+  - `Check.checkGraph_sound` & `Examples.published_preserves`: bidirectional `Evaluates`
+    preservation across recursive folds and generalisations, kernel-checked on all six benchmarks.
+  - `Completeness.not_checkGraph_complete`: refutes completeness of `Check.checkGraph` on hoisted
+    guards (`g(if x = f() then T else E) ↦ if x = A then Y else N`), proves exact strict-context
+    hoisting (`hoist_head`), builds proof-carrying `driveSound` + `rewriteRules_preserves`, and
+    proves `guard_preserves`.
+- [`Turchin/Wqo.lean`](Turchin/Wqo.lean), [`Turchin/Termination.lean`](Turchin/Termination.lean),
+  [`Turchin/TransientWhistle.lean`](Turchin/TransientWhistle.lean),
+  [`Turchin/TransientAudit.lean`](Turchin/TransientAudit.lean), &
+  [`reviews/wave2-q2-kruskal-termination.md`](reviews/wave2-q2-kruskal-termination.md) (**Q2**,
+  **GPT-6.2 Astra** & **Devin**):
+  - Plain-Lean Nash-Williams proofs of infinite Ramsey, `higman`, ranked Kruskal
+    (`embed_wqo_on_ranked_sig`), bounded-arity `embed_wqo_on_sig`, unbounded subword Kruskal
+    (`embedSubword_wqo_on_sig`), and `not_embed_wqo_on_sig` (antichain `C(x,…,x)` for positional
+    `embedAll`).
+  - All-fuel divergence proofs against both `Positive.supercompile` (`positive_every_fuel_fails` on
+    `f(x) = f(S(x))`) and `TransientWhistle.supercompile` (`TransientAudit.every_fuel_fails` on
+    `f(a, b) = f(a, S(b))` at `f(z, z)`), plus `msg_collision`.
+  - **`Termination.scTotal` & `scTotal_eventually`**: fuel-free positive supercompiler proved to
+    terminate on **every** program and term via `(globalTerms, transientTerms, termRank)` and
+    `strict_generalization`, matching all six baseline outputs rule-for-rule.
+- [`Turchin/PostPass.lean`](Turchin/PostPass.lean) (**Q3**, **Devin**): dead and duplicate parameter
+  elimination with proved `Evaluates` preservation (`postPass_correct`).
+- [`Turchin/Negative.lean`](Turchin/Negative.lean) (**Q4**, **Devin** & **Gemini 4 Carbon**):
+  disequality restrictions `(x, c)` reaching the textbook 3-state KMP automaton on `AAB` (`38,816`
+  vs. `50,806` steps on `{A,B}≤10`), certified by `negative_matcher_preserves`.
+- [`Turchin/Need.lean`](Turchin/Need.lean) (**Q5**, **GPT-6.2 Astra**): call-by-need heap evaluator
+  with proved same-fuel agreement (`evalNeed_eq_eval`, `evalNeedC_eq_evalC`).
+- [`Turchin/Shapes.lean`](Turchin/Shapes.lean) (**Q8, Q9**, **GPT-6.2 Astra**): branch-outcome
+  propagation (`walker` `21 → 8` rules), total Route D `Shapes` compiler (`fill_count`), and
+  `noFiniteKeys` on `syntaxWalker`.
+- [`HORSESHIT.md`](HORSESHIT.md), [`STATE.md`](STATE.md), [`DESIGNS.md`](DESIGNS.md),
+  [`QUESTIONS.md`](QUESTIONS.md), [`reviews/`](reviews/) (audits and reports by **Claude**, **Kimi**,
+  **Grok**, **GPT-6.2 Astra**, and **Gemini 4 Carbon**), and [`sources/`](sources/).
+
+## Checking all 30 Lean modules
 
 With the pinned Lean 4.36.0 toolchain (`lean-toolchain`), run with `set -euo pipefail` and no output
 truncation:
@@ -88,9 +118,10 @@ truncation:
   set -euo pipefail
   mkdir -p .build/Turchin
   lean -o .build/Turchin/Positive.olean Turchin/Positive.lean
-  for m in Metacode Self SelfApp Compiler Shapes TransientWhistle PostPass \
+  for m in Metacode Self SelfApp Compiler Shapes TransientWhistle TransientAudit PostPass \
            Need Reduction Simulation Congruence Instantiation Contraction \
-           Open Branches AtomTest Drive Graph Check Audit Examples Negative; do
+           Open Branches AtomTest Drive Graph Check Audit Examples Negative \
+           CompilerSound Completeness Wqo Termination SelfInterp Onion RouteC; do
     LEAN_PATH=.build lean -o ".build/Turchin/$m.olean" "Turchin/$m.lean"
   done
 )
@@ -103,10 +134,9 @@ Verified directly against the corresponding modules:
 - **[`obend`](https://github.com/emberian/obend)** (*Objective Bend*):
   - `lean/Obend/Leaf/SelfApplicableMixCore.lean` runs all three Futamura projections on a
     9-procedure offline specialiser (`mixProg`) whose static/dynamic split is hand-annotated and
-    certified by re-running a syntactic shadow specialiser (`checkSpecializesProg_sound`,
-    `specShadow`). `Turchin/Check.lean` (`checkGraph_sound`) replaces syntactic shadow replay with
-    relational bisimulation across recursive folds and generalisations — certifying transformations
-    that an offline specialiser cannot express, without trusting the whistle or `msg`.
+    certified by syntactic shadow replay (`checkSpecializesProg_sound`, `specShadow`).
+    `Turchin/Check.lean` (`checkGraph_sound`) and `Turchin/Completeness.lean` (`hoist_head`) certify
+    online positive driving, recursive folding, and generalisation without trusting `embed` or `msg`.
   - `lean/Obend/Leaf/LinkSpecialize.lean` proves whole-book method-pin specialisation via `GPaco`
     up-to-context coinduction (`gpaco_upToStep_sound`, `WellPinnedBook`); online positive/negative
     driving certified by `checkGraph_sound` is the next specialisation rung over flattened
@@ -123,23 +153,16 @@ Verified directly against the corresponding modules:
     and negative branch facts (`Negative.lean`) over `Minidregg.Pred` prior to `PredCompile` is the
     top-down dual to `EmitShare.cse`'s bottom-up gate sharing.
 
-## Next directions (centred on the metasystem transition)
+## Next frontiers
 
-1. **Continue peeling `Scp(sc', interp)` and diff against `compilerCore`**: apply four binding-time
-   improvements to the inner supercompiler — (a) a static context-depth bound computed from `p`'s
-   rule bodies, (b) degree-indexed metacode (`Metacode.quoteDeg`) so `fv` of elevated data is
-   statically empty for *every* interpreter, (c) static path-derived residual names in place of the
-   growing `fresh` counter, and (d) head-keyed static history dispatch ("the trick") — run
-   `Scp(sc', interp)` to termination, and diff the generated compiler rule-by-rule against
-   `compilerCore`.
-2. **Self-interpreter for the recursive core language (`Q10` in full)**: replace `Lit`/`X`/`Add`
-   with an interpreter for first-order recursive `f`- and `g`-functions in the core, write its
-   target compiler, and test whether `embed` and `msg` genuinely survive when source programs can
-   recurse arbitrarily.
-3. **Metacomputation-native core language (`Route C` / `Q14`)**: design a small core with explicit
-   `let` sharing, generic spine decomposition, and native level-indexed variables so `sc` loses its
-   543-rule continuation tax and $c = 6$ quoting blowup, then re-run self-application on it.
-4. **Universal `Preserves` and finite-signature Kruskal (`Q1`, `Q2`, `Q15`)**: prove `checkGraph`
-   completeness (or find the next counterexample) for `supercompileFixed`, prove bounded-arity
-   Kruskal/Higman WQO + `TransientWhistle` termination in plain Lean 4, and compare the 42 residual
-   functions of SCP4's 1998 self-driving listing against `SelfApp.Xray`'s scan loops.
+1. **Third Futamura projection (`Scp(sc', sc')` / `cogen`) and cross-clause peeling in `Onion.lean`**:
+   extend `Onion.lean` so `generatedCompiler` fuses cross-clause constant prefixes (`Add(Lit(2), X)
+   ↦ S(S(x))`) as `compilerCore` does, then run `Scp(scBtCore, selfInterp)` and `Scp(scBtCore,
+   scBtCore)` tested against `SelfApp.canonOut`.
+2. **Full process-tree folding, `embed`, and `msg` inside `RouteC.lean`**: upgrade `RouteC`'s
+   15-rule bounded call unroller (`scCCore`) to synthesize new specialized residual functions so
+   `RouteC` achieves KMP on `matchAAB` and 1-pass deforestation on `appApp` while retaining
+   $c = 1$ `size (quoteC t) = size t` self-application.
+3. **Close `Check.checkGraph` under `hoist_head` to prove universal `Preserves` for `scTotal`**:
+   join `Completeness.hoist_head` with `Check.checkGraph_sound` and `Termination.scTotal` to obtain
+   an ungated, total, universally sound positive supercompiler in Lean 4.

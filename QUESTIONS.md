@@ -18,12 +18,14 @@ direction is an induction on the evaluator's fuel in which every fold consumes f
 A cheaper first step that still means something: a checker `checkResidual p t p' t' : Bool` that
 validates one output, proved sound, in the style of obend's `checkSpecializesProg`.
 
-*Status (`Turchin/Audit.lean`, `Turchin/Check.lean`, `Turchin/Examples.lean`, by GPT-6.2 Astra):*
+*Status (`Turchin/Audit.lean`, `Turchin/Check.lean`, `Turchin/Examples.lean`, `Turchin/Completeness.lean`, by GPT-6.2 Astra):*
 `Audit.not_preserves` refutes the literal `Preserves` statement on `if x = f() then T else E` (`f() = A`).
 `Check.checkGraph_sound` proves the two-way `Evaluates` biconditional for any accepted residual graph,
 including recursive folds and generalisations; `Examples.published_preserves` proves kernel-checked
-(`decide +kernel`) preservation on all six published benchmarks. Universal `Preserves` for ungated
-`supercompileFixed` (via `checkGraph` completeness or a second counterexample) remains open.
+(`decide +kernel`) preservation on all six published benchmarks. `Completeness.not_checkGraph_complete`
+refutes completeness of `checkGraph` on hoisted guards (`g(if x = f() then T else E) ↦ if x = A then Y else N`),
+while `Completeness.hoist_head`, `driveSound`, `rewriteRules_preserves`, and `guard_preserves` prove
+exact strict-context `ifEq` hoisting and certify the rejected witness.
 
 **Q2. Does `sc` terminate for every program, with fuel a function of the input?**
 The classical argument: homeomorphic embedding is a well-quasi-order on terms over a finite
@@ -35,10 +37,14 @@ repeat. Is that true? `f(x) = f(S(x))` is a transient chain that never repeats u
 smallest change that makes it stop without spoiling the matcher? Lean has no Kruskal theorem in core; how much of it is needed for
 terms over a finite set of head symbols with bounded arity?
 
-*Status (`Turchin/TransientWhistle.lean`, by Devin):* whistling on the purely transient prefix of the
-history (`hist.takeWhile (!e.global)`, triggering a head/argument split) makes `f(x) = f(S(x))` and
-`d(x) = S(d(S(x)))` fold while keeping all six baseline residuals identical. Mechanising bounded-arity
-Kruskal/Higman WQO to prove termination for all programs remains open.
+*Status (`Turchin/TransientWhistle.lean`, by Devin; `Turchin/TransientAudit.lean`, `Turchin/Wqo.lean`, `Turchin/Termination.lean`, by GPT-6.2 Astra):*
+closed. Both existing fuel-bounded drivers fail Q2 on concrete inputs (`Original.positive_every_fuel_fails`
+on `f(x) = f(S(x))` at `f(Z)`, and `Q2Witness.every_fuel_fails` against `TransientWhistle` on
+`f(a, b) = f(a, S(b))` at `f(z, z)`). `Wqo.lean` proves Nash-Williams `higman`, ranked Kruskal
+(`embed_wqo_on_ranked_sig`), bounded-arity `embed_wqo_on_sig`, unbounded subword Kruskal
+(`embedSubword_wqo_on_sig`), and `not_embed_wqo_on_sig`; `Termination.lean` proves `strict_generalization`
+and defines fuel-free `scTotal` (`scTotal_eventually`), terminating on **every** program and term while
+matching all six baseline residuals rule-for-rule.
 
 **Q3. Dead parameters.**
 `int(Add(X, Add(X, Lit(S(Z)))), x)` residualises to `_g18(x, x)` with `_g31(Z, _29) = S(Z)`: the second
@@ -92,9 +98,11 @@ configuration. Define `quote`, prove `unquote (quote t) = t`, and measure: the s
 application pays `c²` on every configuration. Is there an encoding with `c` near 1 (Turchin's
 elevated metavariables; Glück's level-indexed variables) that does not complicate `matchTm`?
 
-*Status (`Turchin/Metacode.lean`, by Gemini 4 Carbon):* uniform AST quoting measures `[9, 51, 305, 1829]`
-on `matchAAB` ($c = 6$); Turchin–Nemytykh degree-indexed quoting (`quoteDeg`) measures `[9, 15, 17, 17]`
-(asymptotic $c = 1$), both with proved round-trips. Wiring `quoteDeg` into `scCore` itself remains open.
+*Status (`Turchin/Metacode.lean`, by Gemini 4 Carbon; `Turchin/Onion.lean` & `Turchin/RouteC.lean`, by GPT-6.2 Astra):*
+uniform AST quoting measures `[9, 51, 305, 1829]` on `matchAAB` ($c = 6$); Turchin–Nemytykh degree-indexed
+quoting (`quoteDeg`) measures `[9, 15, 17, 17]` (asymptotic $c = 1$). `Onion.lean` seals elevated data behind
+`QStatic` (`fv_sealed`), and `RouteC.lean` proves exact $c = 1$ constant `0` (`size_quoteC : size (quoteC t) = size t`,
+`fv0_quoteC : fv0 (quoteC t) = []`).
 
 ## About self-application itself
 
@@ -151,10 +159,15 @@ programs can loop, and the compiler must decide when to stop unfolding them), or
 decided once from `int`? The answer fixes what "loss of specialisation" means: if the hand-written
 ideal keeps the whistle, a residual program that keeps it has lost nothing.
 
-*Status (`Turchin/Compiler.lean`, by Grok and Gemini 4 Carbon):* for `Lit`/`X`/`Add`, `embed` and
-`msg` are decided once from `add`'s two clauses (`compilerCore`, 51 rules, no whistle). Because
-`Lit`/`X`/`Add` has no user recursion, answering Q10 for arbitrary source loops requires replacing
-`interp` with a self-interpreter for the recursive core language itself.
+*Status (`Turchin/Compiler.lean`, by Grok and Gemini 4 Carbon; `Turchin/CompilerSound.lean`, `Turchin/Onion.lean`, `Turchin/SelfInterp.lean`, by GPT-6.2 Astra):*
+for `Lit`/`X`/`Add`, `CompilerSound.compileInterp_preserves` proves bidirectional `Evaluates` equivalence of
+`compileInterp` (51-rule `compilerCore`, no whistle), and `Onion.generatedCompiler` (`Scp(scBtCore ++ bridge, interpGoal)`)
+terminates with a **7-rule compiler** (`14` unfoldings vs `173` on `x + (x + 1)`), diffed rule-by-rule in
+`reviews/wave2-onion-diff.md`. Replacing `interp` with the recursive core self-interpreter `SelfInterp.selfInterp`
+(`SelfInterp.lean`, `reviews/wave2-q10-selfinterp.md`) shows that `Scp(selfInterp, (quoteProg p, template t))`
+eliminates the interpreter and supercompiles `p` (`certifyNative` on `fab`, `appApp`, `revNil`, `matchAAB`), so any
+Stage-1 compiler preserving supercompilation quality over arbitrary recursive source programs **must** retain a
+whistle (`embed` + `msg` or static shapes).
 
 **Q11. The fixed point as a test.**
 If `cogen = sc(sc, sc)` then `cogen(sc)` must equal `cogen` as text, up to the names of residual
@@ -189,6 +202,12 @@ the set of contractions finite and computable by a terminating procedure, and is
 own text inside that class? SCP4's answer is in its source and its book; state it as a predicate and
 a theorem.
 
+*Status (`reviews/wave1-kimi-sources-audit.md`, by Kimi; `Turchin/RouteC.lean`, by GPT-6.2 Astra):*
+SCP4 restricts finite exact driving to strict/rigid source patterns (no repeated `e.`-variables or multiple
+`e.`-variables per parentheses frame) against arbitrary parameterized arguments (`rigid_partition` in
+`RouteC.lean`). `RouteC.lean` mechanises a 15-rule bounded positive specialiser (`scCCore`) over degree-indexed
+spines with `let` sharing; adding residual function synthesis, `embed`, and `msg` to `RouteC` remains open.
+
 ## About the history
 
 **Q15. What did the 1990s self-application runs actually print?**
@@ -196,9 +215,10 @@ a theorem.
 SCP4 distribution or in the authors' archives, are the primary evidence for where specialisation was
 lost. Find one and read it.
 
-*Status (`reviews/wave1-kimi-sources-audit.md`, by Kimi, verified against the primary scans):*
+*Status (`reviews/wave1-kimi-sources-audit.md`, by Kimi; `reviews/wave2-q15-scp4-self-driving.md`, by GPT-6.2 Astra):*
 SCP3's spring 1994 letter and 1996 paper print readable forms of three automatic `Fab` runs (1 s,
-3 s, 23 s). For SCP4's 6–7 September 1998 self-driving experiment, PDF p. 84 (`Content:`) gives the
-complete final inventory: **42 residual `F...` functions plus `GRAPH`** (built from `VALUEVAR`,
-`SUBS`, `SUBSAS`, `REDEFIN`, `EQUAL`, `RULE_AR`, `SUBSST`, `DECMPEXP`, `DECMPAS`). Nemytykh's 2007
-`IntLC` example is printed only schematically with ellipses (`... (Call ...) ...`).
+3 s, 23 s). For SCP4's 6–7 September 1998 self-driving experiment (`SCP4[Drive(e.x)]`), PDF pp. 82–84 give the
+entry projection (`DRV` → `F96227`) and the 42 residual `F...` functions plus `GRAPH`; sentence-level reading of
+`F112782` (`VALUEVAR`), `F129794` (`SUBTR`, satisfying `F129794(prefix s B, v) = FROM (v) B`), and `F129851`
+(`THROW1`) separates genuine control/lookup loops from suffix-rebuilding partial identities and compares them
+against `SelfApp.Xray` (`sizeAcc`, `fvRev`, `substTm`).
