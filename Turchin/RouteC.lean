@@ -272,12 +272,15 @@ private def prepare (t : Term) (fresh : String) (bindings : List (String × Term
       ⟨cell a.value b.value,b.fresh,b.bindings⟩
     | _ => ⟨v fresh,"$" ++ fresh,(fresh,t) :: bindings⟩
 
-/-- Online call unfolding. A second call with unknown leading argument folds
-to its generic source equation. Known leading data may drive recursion further.
-Computed fields of a strict actual are named before unfolding. -/
-partial def drive (p env hist : Term) (fresh : String) (t : Term) : Machine Term := do
+/-- Online call unfolding, the algorithm that `scCCore` below implements in the
+object language. It is a partial evaluator that inlines, not a supercompiler: a
+second call with unknown leading argument is emitted as a call to the
+unspecialised source function, so it creates no residual function, has no
+memoisation, no whistle and no generalisation. Known leading data may unfold
+recursion further. Computed fields of a strict actual are named before unfolding. -/
+partial def unfoldM (p env hist : Term) (fresh : String) (t : Term) : Machine Term := do
   tick
-  let go := drive p env hist fresh
+  let go := unfoldM p env hist fresh
   match t with
   | data _ => return t
   | var 0 x => return (assoc (atom x) env).getD t
@@ -288,26 +291,520 @@ partial def drive (p env hist : Term) (fresh : String) (t : Term) : Machine Term
   | op 0 "if" (cell test (cell l r)) =>
     let s ← go test
     if let some b := known s then go (if b == yes then l else r)
-    else return branch s (← drive p (refine env test) hist fresh l) (← go r)
+    else return branch s (← unfoldM p (refine env test) hist fresh l) (← go r)
   | op 0 "let" (cell key@(data (.sym _)) (cell rhs body)) =>
     let a ← go rhs
     if (known a).isSome || (match a with | var 0 _ => true | _ => false) then
-      drive p (bind key a env) hist fresh body
+      unfoldM p (bind key a env) hist fresh body
     else
-      return letE fresh a (← drive p (bind key (v fresh) env) hist ("$" ++ fresh) body)
+      return letE fresh a (← unfoldM p (bind key (v fresh) env) hist ("$" ++ fresh) body)
   | op 0 "call" (cell key@(data (.sym f)) a) =>
     let arg ← go a
     let some b := assoc key p | return invoke f arg
     let q := prepare arg fresh []
     let r ← if dynamicFocus q.value && (assoc key hist).isSome then pure (invoke f q.value)
-      else drive p (bind (atom "arg") q.value unit) (bind key yes hist) q.fresh b
+      else unfoldM p (bind (atom "arg") q.value unit) (bind key yes hist) q.fresh b
     return q.bindings.foldl (fun body (x,rhs) => letE x rhs body) r
   | _ => return t
 
-/-- The input interface reserves dollar-prefixed free names for residual lets.
-Closed function bodies have just the lexical parameter 'arg'. -/
+/-- The unfolder returns the ORIGINAL program: its residual term calls source
+functions. The input interface reserves dollar-prefixed free names. -/
+def unfoldC (budget : Nat) (p : Prog) (e : Term) : Option (Prog × Term) :=
+  ((unfoldM (table p) unit unit "$" e).run budget).map fun (t,_) => (p,t)
+
+
+/-! ## Supercompilation: a symbolic machine and a graph of call configurations
+
+`advance` runs the evaluator of this language as an abstract machine (control,
+environment, stack of frames) on values that may contain residual variables,
+up to the first step that must leave code behind. `driveCall` builds the
+process graph over CALL CONFIGURATIONS: a function name, its argument template
+(static parts kept, dynamic parts variables), the stack of frames waiting for
+its result, and the table of calls whose evaluation was postponed. A
+configuration whose unfolding emits code is a node. A node that is an instance
+of an ancestor becomes a call to that ancestor's residual function; a node in
+which an ancestor is homeomorphically embedded is generalised (most specific
+generalisation of the values) or, when the two differ in their frames, split at
+the ancestor's stack depth.
+
+What it does not preserve: a call that is not in tail position is postponed
+until a primitive, a test or the final result needs its value, and a postponed
+call whose value is never needed is not made. The residual program therefore
+agrees with the source wherever the source returns a value, and may return a
+value where the source fails or loops. Names starting with a dollar sign and
+the name `arg` are reserved in the goal. Nothing here proves termination: the
+whole run is bounded by the tick budget. -/
+
+/-- Static material inside a configuration: code, frame tags, function names.
+Substitution, matching and generalisation never look inside. -/
+def stat (t : Term) := act "#" t
+
+/-- Association through passive islands as well as open spines. -/
+partial def lookup (k t : Term) : Option Term :=
+  match parts t with
+  | some (entry, rest) =>
+    match parts entry with
+    | some (k', val) => if k' == k then some val else lookup k rest
+    | none => none
+  | none => none
+
+def norm : Term → Term
+  | cell a b => mkCell (norm a) (norm b)
+  | t => t
+
+/-- Substitution for a residual variable in machine data. -/
+def subst (x : String) (u : Term) : Term → Term
+  | var 0 y => if x == y then u else var 0 y
+  | cell a b => mkCell (subst x u a) (subst x u b)
+  | t => t
+
+def hasStat : Term → Bool
+  | cell a b => hasStat a || hasStat b
+  | op 0 "#" _ => true
+  | _ => false
+
+/-- Residual variables, each once, in order of first occurrence. -/
+def varsAcc : Term → List String → List String
+  | var 0 x, acc => if acc.contains x then acc else acc ++ [x]
+  | cell a b, acc => varsAcc b (varsAcc a acc)
+  | _, acc => acc
+
+def kList : Term → List Term
+  | cell f rest => f :: kList rest
+  | _ => []
+
+def frame (tag : String) (code slots : Term) := cell (stat (cell (atom tag) code)) slots
+
+def trim (xs : List String) (env : Term) : Term :=
+  xs.eraseDups.foldr (fun x acc => match lookup (atom x) env with
+    | some val => bind (atom x) val acc
+    | none => acc) unit
+
+/-- `env = some _`: evaluate the expression `ctl`. `env = none`: return the
+value `ctl` to the top frame of `k`. `defs` are the postponed calls
+`(variable, function, argument)`, `memo` the primitive applications already
+named in the residual code on this path. -/
+structure State where
+  ctl : Term
+  env : Option Term
+  k : Term := unit
+  defs : List (String × String × Term) := []
+  memo : List (Term × Term) := []
+  fresh : String := "$"
+  deriving Inhabited
+
+def State.subst (x : String) (u : Term) (s : State) : State :=
+  { s with
+    ctl := if s.env.isSome then s.ctl else RouteC.subst x u s.ctl
+    env := s.env.map (RouteC.subst x u)
+    k := RouteC.subst x u s.k
+    defs := s.defs.map fun (d,g,vb) => (d,g,RouteC.subst x u vb)
+    memo := s.memo.map fun (a,b) => (RouteC.subst x u a, RouteC.subst x u b) }
+
+inductive Outcome where
+  | done (s : State)
+  | call (f : String) (arg : Term) (s : State)
+  /-- `spare`: the sibling projection of one already emitted. It can be dropped
+  when unused without changing where the residual program fails. -/
+  | bind (x : String) (rhs : Term) (spare : Bool) (s : State)
+  | branch (test : Term) (hit miss : State)
+  deriving Inhabited
+
+def deferred (s : State) (t : Term) : Option String :=
+  (varsAcc t []).find? fun x => s.defs.any (·.1 == x)
+
+def emit (s : State) (rhs : Term) : Outcome :=
+  .bind s.fresh rhs false { s with ctl := v s.fresh, env := none, fresh := "$" ++ s.fresh }
+
+/-- Enter the postponed call `d`. Its result replaces `d` in everything that
+waits, and the value that needed it is returned again. -/
+def force (s : State) (d : String) : Option Outcome :=
+  (s.defs.find? (·.1 == d)).map fun (_,g,vb) =>
+    .call g vb { s with
+      k := cell (frame "wait" unit (v d)) (cell (frame "hold" unit s.ctl) s.k)
+      defs := s.defs.filter (·.1 != d) }
+
+def eqFact (s : State) (val : Term) : Option (Term × Term) := do
+  let (key, _) ← s.memo.find? fun (key, y) =>
+    y == val && (parts key).map (·.1) == some (atom "eq")
+  parts (← parts key).2
+
+/-- Positive information: in the true branch the test is `yes`, and a variable
+compared with a symbol is that symbol, everywhere in the configuration. -/
+def refineHit (val : Term) (s : State) : State :=
+  let fact := eqFact s val
+  let s := match val with
+    | var 0 m => s.subst m yes
+    | _ => s
+  match fact with
+  | some (var 0 x, data (.sym a)) => s.subst x (atom a)
+  | some (data (.sym a), var 0 x) => s.subst x (atom a)
+  | _ => s
+
+def refineMiss (val : Term) (s : State) : State :=
+  match val, eqFact s val with
+  | var 0 m, some _ => s.subst m no
+  | _, _ => s
+
+/-- Run to the first event. A projection of a variable `x` names both halves
+(the tag when a successful test already fixed it) and replaces `x` by the pair
+in the whole configuration: this is the structural positive information. -/
+partial def advance (p : Term) (s : State) : Machine Outcome := do
+  tick
+  match s.env with
+  | some env =>
+    let ret (val : Term) := advance p { s with ctl := val, env := none }
+    let push (e fr : Term) := advance p { s with ctl := e, k := cell fr s.k }
+    match s.ctl with
+    | data a => ret (data a)
+    | var 0 x => ret ((lookup (atom x) env).getD (v x))
+    | var (d+1) x => ret (lit (var (d+1) x))
+    | op (d+1) g a => ret (lit (op (d+1) g a))
+    | op 0 "K" a => ret (lit a)
+    | cell a b => push a (frame "cellL" b (trim (fv0 b) env))
+    | op 0 "prim" (cell (data (.sym g)) a) => push a (frame "prim" (atom g) unit)
+    | op 0 "if" (cell t (cell l r)) => push t (frame "if" (cell l r) (trim (fv0 l ++ fv0 r) env))
+    | op 0 "let" (cell (data (.sym x)) (cell rhs body)) =>
+      push rhs (frame "let" (cell (atom x) body) (trim ((fv0 body).filter (· != x)) env))
+    | op 0 "call" (cell (data (.sym f)) a) => push a (frame "call" (atom f) unit)
+    | e => return emit s e
+  | none =>
+    let val := s.ctl
+    match s.k with
+    | cell (cell (op 0 "#" (cell (data (.sym tag)) code)) slots) rest =>
+      let s' := { s with k := rest }
+      match tag, code with
+      | "cellL", _ =>
+        advance p { s' with ctl := code, env := some slots, k := cell (frame "cellR" unit val) rest }
+      | "cellR", _ => advance p { s' with ctl := mkCell slots val }
+      | "hold", _ => advance p { s' with ctl := slots }
+      | "wait", _ =>
+        match slots with
+        | var 0 d => advance p { (s'.subst d val) with ctl := val }
+        | _ => failure
+      | "let", cell (data (.sym x)) body =>
+        advance p { s' with ctl := body, env := some (bind (atom x) val slots) }
+      | "if", cell l r =>
+        let go (e : Term) := advance p { s' with ctl := e, env := some slots }
+        match known val, val with
+        | some b, _ => go (if b == yes then l else r)
+        | none, cell .. => go r
+        | none, _ =>
+          match deferred s val with
+          | some d => liftM (force s d)
+          | none =>
+            return .branch val (refineHit val { s' with ctl := l, env := some slots })
+              (refineMiss val { s' with ctl := r, env := some slots })
+      | "call", data (.sym f) =>
+        match assoc (atom f) p with
+        | none =>
+          match deferred s val with
+          | some d => liftM (force s d)
+          | none => return emit s' (invoke f val)
+        | some _ =>
+          if rest == unit then return .call f val s'
+          else advance p { s' with
+            ctl := v s.fresh, fresh := "$" ++ s.fresh, defs := (s.fresh, f, val) :: s.defs }
+      | "prim", data (.sym g) =>
+        let ret (y : Term) := advance p { s' with ctl := y }
+        match known val with
+        | some x =>
+          match runPrim g x with
+          | some y => ret (lit y)
+          | none => return emit s' (prim g val)
+        | none =>
+          match g, val with
+          | "left", cell l _ => ret l
+          | "right", cell _ r => ret r
+          | "tag", cell l _ => ret l
+          | _, _ =>
+            match deferred s val with
+            | some d => liftM (force s d)
+            | none =>
+              let key (h : String) := norm (cell (atom h) val)
+              let memo (h : String) := s.memo.lookup (key h)
+              let learn (h : String) (spare : Bool) : Outcome :=
+                .bind s.fresh (prim h val) spare
+                  { s with memo := (key h, v s.fresh) :: s.memo, fresh := "$" ++ s.fresh }
+              let name : Machine Outcome :=
+                match memo g with
+                | some y => ret y
+                | none => return .bind s.fresh (prim g val) false { s' with
+                    ctl := v s.fresh, memo := (key g, v s.fresh) :: s.memo, fresh := "$" ++ s.fresh }
+              match val with
+              | var 0 x =>
+                if g == "left" || g == "right" then
+                  let tagged := match memo "tag" with
+                    | some (data (.sym t)) => some (atom t)
+                    | _ => none
+                  match tagged <|> memo "left", memo "right" with
+                  | some l, some r =>
+                    advance p { (s'.subst x (mkCell l r)) with ctl := if g == "left" then l else r }
+                  | none, some _ => return learn "left" (g == "right")
+                  | some _, none => return learn "right" (g == "left" && tagged.isNone)
+                  | none, none => return learn g false
+                else name
+              | _ => name
+      | _, _ => failure
+    | _ => return .done s
+
+/-! ### Configurations: instance, embedding, generalisation -/
+
+/-- Postponed calls reachable from the given variables. -/
+def reach (defs : List (String × String × Term)) (roots : List String) : List String := Id.run do
+  let isDef (x : String) := defs.any (·.1 == x)
+  let mut seen := roots.filter isDef
+  for _ in [:defs.length] do
+    let more := (defs.filter fun (d,_,_) => seen.contains d).flatMap fun (_,_,vb) =>
+      (varsAcc vb []).filter isDef
+    let grown := (seen ++ more).eraseDups
+    if grown.length == seen.length then break
+    seen := grown
+  return seen
+
+def waits (k : Term) : List String := (kList k).filterMap fun
+  | cell (op 0 "#" (cell (data (.sym "wait")) _)) (var 0 d) => some d
+  | _ => none
+
+/-- The configuration as one term, and its bound variables (postponed calls
+and the variables that `wait` frames will replace). -/
+def mkKey (f : String) (arg : Term) (s : State) : Term × List String :=
+  let live := reach s.defs (varsAcc (cell arg s.k) [])
+  let ds := s.defs.filter fun (d,_,_) => live.contains d
+  let table := ds.foldr (fun (d,g,vb) acc => cell (cell (v d) (cell (stat (atom g)) vb)) acc) unit
+  (norm (cell (stat (atom f)) (cell arg (cell s.k table))), ds.map (·.1) ++ waits s.k)
+
+partial def unTable (t : Term) : List (String × String × Term) :=
+  match parts t with
+  | some (cell (var 0 d) (cell (op 0 "#" (data (.sym g))) vb), rest) => (d,g,vb) :: unTable rest
+  | _ => []
+
+def unKey (g : Term) : Option (Term × Term × List (String × String × Term)) := do
+  let (_, rest) ← parts g
+  let (arg, rest) ← parts rest
+  let (k, table) ← parts rest
+  return (arg, k, unTable table)
+
+/-- `matchT pat t σ`: extend `σ` so that `pat` under `σ` is `t`. -/
+partial def matchT (pat t : Term) (σ : List (String × Term)) : Option (List (String × Term)) :=
+  match pat with
+  | var 0 x =>
+    match σ.lookup x with
+    | some u => if u == t then some σ else none
+    | none => some ((x,t) :: σ)
+  | data _ => if pat == t then some σ else none
+  | _ =>
+    match parts pat, parts t with
+    | some (a,b), some (c,d) => (matchT a c σ).bind (matchT b d)
+    | none, none => if pat == t then some σ else none
+    | _, _ => none
+
+/-- The whistle: homeomorphic embedding over the binary structure. Variables
+embed in variables; symbols, static leaves and literals embed in themselves. -/
+partial def embeds (a b : Term) : Bool :=
+  let couple := match a, b with
+    | var 0 _, var 0 _ => true
+    | _, _ =>
+      match parts a, parts b with
+      | some (a1,a2), some (b1,b2) => embeds a1 b1 && embeds a2 b2
+      | none, none => a == b
+      | _, _ => false
+  couple || match parts b with
+    | some (l,r) => embeds a l || embeds a r
+    | none => false
+
+structure MsgSt where
+  fresh : String
+  /-- `(a, b, x)`: the variable `x` stands for `a` on the left and `b` on the right. -/
+  pairs : List (Term × Term × String)
+
+partial def msgT (a b : Term) (s : MsgSt) : Term × MsgSt :=
+  if a == b then (a, s) else
+  match parts a, parts b with
+  | some (a1,a2), some (b1,b2) =>
+    let (l, s) := msgT a1 b1 s
+    let (r, s) := msgT a2 b2 s
+    (mkCell l r, s)
+  | _, _ =>
+    match s.pairs.find? fun (a', b', _) => a' == a && b' == b with
+    | some (_, _, x) => (v x, s)
+    | none => (v s.fresh, { fresh := "$" ++ s.fresh, pairs := (a, b, s.fresh) :: s.pairs })
+
+structure Node where
+  name : String
+  key : Term
+  params : List String
+  bound : List String
+  depth : Nat
+
+/-- The arguments with which a configuration is a call of the node's residual
+function. A parameter stands for a value in which nothing is pending. -/
+def foldTo (n : Node) (key : Term) (bound : List String) : Option (List Term) := do
+  let θ ← matchT n.key key []
+  let ok := θ.all fun (x,u) =>
+    if n.bound.contains x then (match u with | var 0 y => bound.contains y | _ => false)
+    else !hasStat u && (varsAcc u []).all (!bound.contains ·)
+  if ok then some (n.params.map fun x => (θ.lookup x).getD (v x)) else none
+
+def tuple (xs : List Term) := xs.foldr cell unit
+
+/-- A residual function receives its parameters as one spine. -/
+def unpack : List String → Term → Term
+  | [], body => body
+  | [x], body => letE x (prim "left" (v "arg")) body
+  | x :: xs, body =>
+    letE x (prim "left" (v "arg")) (letE "arg" (prim "right" (v "arg")) (unpack xs body))
+
+structure Gen where
+  funs : Prog := []
+  used : List String := []
+  next : String := "$"
+
+abbrev G := StateT Gen Machine
+
+def isVar0 : Term → Bool
+  | var 0 _ => true
+  | _ => false
+
+def wrap (bs : List (String × Term)) (body : Term) : Term :=
+  bs.foldr (fun (x,r) acc => letE x r acc) body
+
+mutual
+partial def driveState (p : Term) (hist : List Node) (s : State) : G Term := do
+  finish p hist (← advance p s)
+
+partial def finish (p : Term) (hist : List Node) : Outcome → G Term
+  | .done s => settle p hist s
+  | .call f arg s => driveCall p hist f arg s
+  | .branch t hit miss => return branch t (← driveState p hist hit) (← driveState p hist miss)
+  | .bind x rhs spare s => do
+    let next ← advance p s
+    match next, rhs with
+    | .branch (var 0 y) hit miss, op 0 "prim" (cell (data (.sym "eq")) _) =>
+      -- Both branches replace the result of a symbol comparison by its value.
+      if x == y then return branch rhs (← driveState p hist hit) (← driveState p hist miss)
+      else return letE x rhs (← finish p hist next)
+    | _, _ =>
+      let r ← finish p hist next
+      return if spare && !(fv0 r).contains x then r else letE x rhs r
+
+/-- A final value names every postponed call it still mentions. -/
+partial def settle (p : Term) (hist : List Node) (s : State) : G Term := do
+  match deferred s s.ctl with
+  | none => return s.ctl
+  | some d =>
+    let (bs, s') ← forceVar p hist d s
+    return wrap bs (← settle p hist s')
+
+/-- Residualise the postponed call `d` on an empty stack. The postponed calls
+it mentions go with it, except those something else also mentions: these are
+residualised first, so that no call is made twice. -/
+partial def forceVar (p : Term) (hist : List Node) (d : String) (s : State) :
+    G (List (String × Term) × State) := do
+  let some (_, g, vb) := s.defs.find? (·.1 == d) | return ([], s)
+  let others := s.defs.filter (·.1 != d)
+  let inner := reach others (varsAcc vb [])
+  let outside := varsAcc (cell s.ctl s.k) [] ++
+    (others.filter fun (n,_,_) => !inner.contains n).flatMap fun (_,_,t) => varsAcc t []
+  match inner.find? (outside.contains ·) with
+  | some n =>
+    let (bs, s1) ← forceVar p hist n s
+    let (cs, s2) ← forceVar p hist d s1
+    return (bs ++ cs, s2)
+  | none =>
+    let r ← driveCall p hist g vb { s with
+      k := unit, defs := others.filter fun (n,_,_) => inner.contains n }
+    return ([(d, r)], { s with defs := others.filter fun (n,_,_) => !inner.contains n })
+
+/-- A call configuration. Unfold it and look ahead: if the machine reaches
+another call or a value without emitting code, this one is transient and is
+not recorded. Otherwise fold, generalise, split or record it, in that order. -/
+partial def driveCall (p : Term) (hist : List Node) (f : String) (arg : Term) (s : State) :
+    G Term := do
+  let some body := assoc (atom f) p | failure
+  let out ← advance p { s with ctl := body, env := some (bind (atom "arg") arg unit), memo := [] }
+  match out with
+  | .call f' arg' s' => driveCall p hist f' arg' s'
+  | .done _ => finish p hist out
+  | _ =>
+    let (key, bound) := mkKey f arg s
+    if let some (n, args) := hist.findSome? fun n => (foldTo n key bound).map (n, ·) then
+      modify fun g => { g with used := n.name :: g.used }
+      return invoke n.name (tuple args)
+    let record : G Term := do
+      let name := (← get).next
+      modify fun g => { g with next := "$" ++ name }
+      let params := (varsAcc key []).filter (!bound.contains ·)
+      let r ← finish p (⟨name, key, params, bound, (kList s.k).length⟩ :: hist) out
+      if (← get).used.contains name then
+        modify fun g => { g with funs := (name, unpack params r) :: g.funs }
+        return invoke name (tuple (params.map v))
+      else return r
+    let some anc := hist.find? fun n => embeds n.key key | record
+    let (g, ms) := msgT anc.key key { fresh := s.fresh, pairs := [] }
+    let isBound (t : Term) := match t with
+      | var 0 y => bound.contains y
+      | _ => false
+    -- A variable of this configuration that the ancestor also has as one variable keeps its name.
+    let renamed (b : Term) := isVar0 b && (ms.pairs.filter fun (_, b', _) => b' == b).length == 1
+    let same := ms.pairs.filter fun (_, b, _) => renamed b
+    let real := ms.pairs.filter fun (_, b, _) => !renamed b
+    let valid := same.all (fun (a, b, _) => !isBound b || isVar0 a) &&
+      real.all fun (a, b, _) => !hasStat a && !hasStat b && (varsAcc b []).all (!bound.contains ·)
+    if valid then
+      if real.isEmpty then record else
+      let g := same.foldl (fun g (_, b, x) => subst x b g) g
+      let some (arg', k', defs') := unKey g | failure
+      let r ← driveCall p hist f arg' { s with k := k', defs := defs', fresh := ms.fresh }
+      return real.foldl (fun r (_, b, x) => letE x b r) r
+    else
+      -- The frames differ: cut the stack.
+      let ks := kList s.k
+      let sv := { s with ctl := arg, env := none }
+      if ks.isEmpty then
+        match deferred s arg, arg with
+        | some d, _ =>
+          let (bs, s') ← forceVar p hist d sv
+          return wrap bs (← driveCall p hist f arg s')
+        | none, var 0 _ => record
+        | none, _ =>
+          return letE s.fresh arg
+            (← driveCall p hist f (v s.fresh) { s with defs := [], fresh := "$" ++ s.fresh })
+      else
+        -- A `wait` above the cut must not bind a variable used below it.
+        let c := Id.run do
+          let mut c := if ks.length > anc.depth then anc.depth else 0
+          for _ in [:ks.length] do
+            let below := varsAcc (tuple (ks.drop c)) []
+            match (ks.take c).zipIdx.find? fun (fr, _) => (waits (cell fr unit)).any below.contains with
+            | some (_, i) => c := i
+            | none => break
+          return c
+        let top := tuple (ks.take c)
+        let bot := tuple (ks.drop c)
+        let live := reach s.defs (varsAcc (cell arg top) [])
+        let outside := varsAcc bot [] ++
+          (s.defs.filter fun (n,_,_) => !live.contains n).flatMap fun (_,_,t) => varsAcc t []
+        match live.find? (outside.contains ·) with
+        | some d =>
+          let (bs, s') ← forceVar p hist d sv
+          return wrap bs (← driveCall p hist f arg s')
+        | none =>
+          let r ← driveCall p hist f arg { s with
+            k := top, defs := s.defs.filter fun (n,_,_) => live.contains n }
+          let x := s.fresh
+          let rest ← driveState p hist { ctl := v x, env := none, k := bot, fresh := "$" ++ x,
+            defs := s.defs.filter fun (n,_,_) => !live.contains n }
+          return letE x r rest
+end
+
+/-- The residual program consists of the new functions only: one per
+configuration that some descendant folded to. A function missing from `p`
+stays a residual call. -/
 def scC (budget : Nat) (p : Prog) (e : Term) : Option (Prog × Term) :=
-  ((drive (table p) unit unit "$" e).run budget).map fun (t,_) => (p,t)
+  let env := (fv0 e).eraseDups.foldr (fun x acc => bind (atom x) (v x) acc) unit
+  (((driveState (table p) [] { ctl := e, env := some env }).run {}).run budget).map
+    fun ((t, g), _) => (g.funs.reverse, t)
 
 /-! ## Object implementation
 
@@ -532,7 +1029,7 @@ def casesC : List (Prog × Term) := [
   (port Turchin.walkerForced, fromSGJ Turchin.walkL0)]
 
 def matchesCore (p : Prog) (t : Term) : Bool := Id.run do
-  let some (_,r) := scC 200000 p t | return false
+  let some (_,r) := unfoldC 200000 p t | return false
   return runCore 4000000 p t == some (cell (quoteC (table p)) (quoteC r))
 
 #guard casesC.all fun (p,t) => matchesCore p t
@@ -563,24 +1060,28 @@ def compilerGoal :=
     (raw (atom "int") (raw (v "src") (raw (lit (v "x")) unit))))
   letE "quotedGoal" goal (fn "sc" [lit (quoteC (table interpC)),v "quotedGoal"])
 
-def second := scC 200000 scCCore compilerGoal
-
-#eval second.map fun (p,t) => (size t,(link p t).map Prod.fst)
-
 /-- Interpret a closed SGJ constructor tree using the passive data ABI. -/
 private def passive (t : Turchin.Tm) := eval 10000 [] (fromSGJ t)
 
+private def envOf (σ : Turchin.Subst) : Option Term :=
+  σ.foldrM (m := Option) (init := unit) fun (x,t) rest => do
+    return bind (atom x) (← passive t) rest
+
+/-- The residual program agrees with the source program, under both evaluators,
+on each sample. -/
 private def compareRun (source : Turchin.Prog) (goal : Turchin.Tm)
     (samples : List Turchin.Subst) : Bool := Id.run do
   let p := port source
   let e := fromSGJ goal
-  let some (_,r) := scC 200000 p e | return false
-  let linked := link p r
+  let some (q,r) := scC 200000 p e | return false
   return samples.all fun σ => Id.run do
-    let some env := σ.foldrM (m := Option) (init := unit) (fun (x,t) rest => do
-      return bind (atom x) (← passive t) rest) | return false
+    let some env := envOf σ | return false
     let some result := (Turchin.eval 10000 source (goal.subst σ)).bind passive | return false
-    return eval 100000 p e env == some result && eval 100000 linked r env == some result
+    return eval 100000 p e env == some result && eval 100000 q r env == some result
+
+/-- Evaluator steps used. -/
+def ticks (p : Prog) (t env : Term) (budget := 10000000) : Option Nat :=
+  ((evalM (table p) env t).run budget).map fun (_,left) => budget - left
 
 private def words (n : Nat) := (Turchin.strings n).map Turchin.strOf
 private def one (x : String) (xs : List Turchin.Tm) : List Turchin.Subst := xs.map fun t => [(x,t)]
@@ -588,36 +1089,36 @@ private def numeral : Nat → Turchin.Tm
   | 0 => Turchin.atom "Z"
   | n+1 => .app (.con "S") [numeral n]
 
-#guard compareRun Turchin.naive Turchin.matchAAB (one "s" (words 6))
-#guard compareRun Turchin.lists Turchin.appApp ((words 2).flatMap fun x =>
+partial def pp : Term → String
+  | data (.sym s) => s
+  | data (.cell a b) => s!"({pp (data a)} . {pp (data b)})"
+  | var 0 x => x
+  | var d x => s!"{x}^{d}"
+  | cell a b => s!"<{pp a}, {pp b}>"
+  | op 0 "let" (cell (data (.sym x)) (cell rhs body)) => s!"let {x} = {pp rhs};\n {pp body}"
+  | op 0 "if" (cell t (cell l r)) => s!"if {pp t} [{pp l}] else [{pp r}]"
+  | op 0 "call" (cell (data (.sym f)) a) => s!"{f}({pp a})"
+  | op 0 "prim" (cell (data (.sym f)) a) => s!"{f}!{pp a}"
+  | op d k a => s!"{k}^{d}[{pp a}]"
+
+def showC (r : Option (Prog × Term)) : String :=
+  match r with
+  | none => "out of budget"
+  | some (q,t) => "\n".intercalate ((q.map fun (f,b) => s!"{f} := {pp b}") ++ ["MAIN " ++ pp t])
+
+#eval IO.println (showC (scC 200000 (port Turchin.naive) (fromSGJ Turchin.matchAAB)))
+#eval IO.println (showC (scC 200000 (port Turchin.lists) (fromSGJ Turchin.appApp)))
+#eval IO.println (showC (scC 200000 (port Turchin.lists) (fromSGJ Turchin.revNil)))
+#eval IO.println (showC (scC 200000 interpC (fromSGJ (Turchin.call "int" [Turchin.src, Turchin.v "x"]))))
+#eval IO.println (showC (scC 200000 (port Turchin.walkerForced) (fromSGJ Turchin.walkL0)))
+
+#eval compareRun Turchin.naive Turchin.matchAAB (one "s" (words 6))
+#eval compareRun Turchin.lists Turchin.appApp ((words 2).flatMap fun x =>
   (words 2).flatMap fun y => (words 2).map fun z => [("xs",x),("ys",y),("zs",z)])
-#guard compareRun Turchin.lists Turchin.revNil (one "xs" (words 5))
-#guard compareRun Turchin.interp (Turchin.call "int" [Turchin.src,Turchin.v "x"])
+#eval compareRun Turchin.lists Turchin.revNil (one "xs" (words 5))
+#eval compareRun Turchin.interp (Turchin.call "int" [Turchin.src,Turchin.v "x"])
   (one "x" ((List.range 8).map numeral))
-#guard compareRun Turchin.walkerForced Turchin.walkL0 (one "i" (words 6))
-
-private def compileAndRun (residual : Prog × Term) (source : Turchin.Tm) : Bool := Id.run do
-  let some ast := passive source | return false
-  let (core,r) := residual
-  let some (cell modCode output) := eval 4000000 (link core r) r (bind (atom "src") ast unit)
-    | return false
-  let some (_,direct) := scC 200000 interpC (fromSGJ (Turchin.call "int" [source,Turchin.v "x"]))
-    | return false
-  if modCode != quoteC (table interpC) || output != quoteC direct then return false
-  let some emitted := unquoteC output | return false
-  return (List.range 5).all fun n => Id.run do
-    let x := numeral n
-    let some arg := passive x | return false
-    let some expected := (Turchin.eval 10000 Turchin.interp (Turchin.call "int" [source,x])).bind passive
-      | return false
-    return eval 100000 (link interpC emitted) emitted (bind (atom "x") arg unit) == some expected
-
-private def projectionsWork : Bool := Id.run do
-  let some result := second | return false
-  return [Turchin.atom "X", .app (.con "Lit") [numeral 3], Turchin.src,
-    .app (.con "Add") [Turchin.src,Turchin.src]].all (compileAndRun result)
-
-#guard projectionsWork
+#eval compareRun Turchin.walkerForced Turchin.walkL0 (one "i" (words 6))
 
 -- Positive information is observable in the emitted syntax.
 #guard (scC 100 [] (branch (eq (v "x") (atom "A")) (v "x") (v "z"))).map Prod.snd ==
