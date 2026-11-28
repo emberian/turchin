@@ -15,6 +15,10 @@ structure Stats where
   budget : Nat
   log : Array String := #[]
   logMax : Nat := 40
+  /-- Turchin's generalisation of nested calls: when an ancestor is embedded in a subterm on
+      the evaluation path, cut the stack there and keep the context's own arguments. -/
+  stackSplit : Bool := false
+  cuts : Nat := 0
 
 abbrev TM := StateT St (ExceptT Exn (StateM Stats))
 
@@ -27,6 +31,24 @@ def freshNat : TM Nat := modifyGet fun s => (s.fresh, { s with fresh := s.fresh 
 def emit (r : Rule) : TM Unit := modify fun s => { s with defs := r :: s.defs }
 def note (msg : Unit → String) : TM Unit := stat fun k =>
   if k.log.size < k.logMax then { k with log := k.log.push (msg ()) } else k
+
+/-- `cutStack p e v t = some (E[v], t')` when `t = E[t']`, `t'` is the innermost proper subterm of
+    `t` on its evaluation path (the argument a g-function or a test is waiting for) in which `e`
+    is embedded. -/
+partial def cutStack (p : Prog) (e : Tm) (v : String) : Tm → Option (Tm × Tm)
+  | .app (.fn f) (a :: rest) =>
+    if ((p.first f).bind (·.pat)).isSome && isCall a then
+      match cutStack p e v a with
+      | some (ctx, sub) => some (.app (.fn f) (ctx :: rest), sub)
+      | none => if embed e a then some (.app (.fn f) (.var v :: rest), a) else none
+    else none
+  | .app .ifEq [a, b, th, el] =>
+    if isCall a then
+      match cutStack p e v a with
+      | some (ctx, sub) => some (.app .ifEq [ctx, b, th, el], sub)
+      | none => if embed e a then some (.app .ifEq [.var v, b, th, el], a) else none
+    else none
+  | _ => none
 
 partial def sc (p : Prog) (width : Nat) : List Entry → Tm → TM Tm
   | hist, t =>
@@ -53,8 +75,17 @@ partial def sc (p : Prog) (width : Nat) : List Entry → Tm → TM Tm
         let args ← e.params.mapM fun x => sc p width hist ((θ.lookup x).getD (.var x))
         return .app (.fn e.fname) args
       if let some e := (if global then findWhistle hist t else none) then
-        let (g, θa, θb, fresh') := msg e.term t (← get).fresh
         let visits := (← stats).visits
+        if (← stats).stackSplit then
+          let base ← freshNat
+          let hole := s!"_{base}.c"
+          if let some (ctx, sub) := cutStack p e.term hole t then
+            stat fun k => { k with cuts := k.cuts + 1 }
+            note fun _ => s!"CUT at visit {visits}: size {sz} = context {ctx.size} + top {sub.size} (ancestor {e.id}, size {e.term.size})"
+            let r' ← sc p width hist sub
+            let r ← sc p width hist ctx
+            return r.subst [(hole, r')]
+        let (g, θa, θb, fresh') := msg e.term t (← get).fresh
         if isVar g then
           stat fun k => { k with splits := k.splits + 1 }
           note fun _ => s!"SPLIT at visit {visits}: size {sz}, ancestor size {e.term.size}\n  t = {clip width t.pp}"
@@ -116,13 +147,13 @@ partial def sc (p : Prog) (width : Nat) : List Entry → Tm → TM Tm
         | e => throw e
 
 /-- The result, if the visit budget sufficed, and the statistics either way. -/
-def run (budget : Nat) (p : Prog) (t : Tm) (width := 200) (logMax := 40) :
+def run (budget : Nat) (p : Prog) (t : Tm) (width := 200) (logMax := 40) (stackSplit := false) :
     Option (Prog × Tm) × Stats :=
-  match ((sc p width [] t).run { dynamicTests := true }).run.run { budget, logMax } with
+  match ((sc p width [] t).run { dynamicTests := true }).run.run { budget, logMax, stackSplit } with
   | (.ok (r, st), k) => (some (st.defs.reverse, r), k)
   | (.error _, k) => (none, k)
 
 def Stats.summary (k : Stats) : String :=
-  s!"visits {k.visits} folds {k.folds} splits {k.splits} rollbacks {k.rollbacks} maxSize {k.maxSize}"
+  s!"visits {k.visits} folds {k.folds} splits {k.splits} rollbacks {k.rollbacks} cuts {k.cuts} maxSize {k.maxSize}"
 
 end Turchin.Trace

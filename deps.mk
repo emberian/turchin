@@ -24,6 +24,7 @@
 .build/Turchin/Self.olean: .build/Turchin/Metacode.olean 
 .build/Turchin/SelfApp.olean: .build/Turchin/Self.olean 
 .build/Turchin/SelfInterp.olean: .build/Turchin/SelfApp.olean .build/Turchin/Negative.olean .build/Turchin/Examples.olean .build/Turchin/Shapes.olean 
+.build/Turchin/Separate.olean: .build/Turchin/Onion.olean 
 .build/Turchin/Shapes.olean: .build/Turchin/Positive.olean 
 .build/Turchin/Simulation.olean: .build/Turchin/Reduction.olean 
 .build/Turchin/Termination.olean: .build/Turchin/Wqo.olean .build/Turchin/Drive.olean .build/Turchin/Shapes.olean .build/Turchin/PostPass.olean .build/Turchin/Open.olean 
