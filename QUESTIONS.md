@@ -18,6 +18,13 @@ direction is an induction on the evaluator's fuel in which every fold consumes f
 A cheaper first step that still means something: a checker `checkResidual p t p' t' : Bool` that
 validates one output, proved sound, in the style of obend's `checkSpecializesProg`.
 
+*Status (`Turchin/Audit.lean`, `Turchin/Check.lean`, `Turchin/Examples.lean`, by GPT-6.2 Astra):*
+`Audit.not_preserves` refutes the literal `Preserves` statement on `if x = f() then T else E` (`f() = A`).
+`Check.checkGraph_sound` proves the two-way `Evaluates` biconditional for any accepted residual graph,
+including recursive folds and generalisations; `Examples.published_preserves` proves kernel-checked
+(`decide +kernel`) preservation on all six published benchmarks. Universal `Preserves` for ungated
+`supercompileFixed` (via `checkGraph` completeness or a second counterexample) remains open.
+
 **Q2. Does `sc` terminate for every program, with fuel a function of the input?**
 The classical argument: homeomorphic embedding is a well-quasi-order on terms over a finite
 signature (Kruskal), so every infinite sequence of configurations blows the whistle. Here the whistle
@@ -28,6 +35,11 @@ repeat. Is that true? `f(x) = f(S(x))` is a transient chain that never repeats u
 smallest change that makes it stop without spoiling the matcher? Lean has no Kruskal theorem in core; how much of it is needed for
 terms over a finite set of head symbols with bounded arity?
 
+*Status (`Turchin/TransientWhistle.lean`, by Devin):* whistling on the purely transient prefix of the
+history (`hist.takeWhile (!e.global)`, triggering a head/argument split) makes `f(x) = f(S(x))` and
+`d(x) = S(d(S(x)))` fold while keeping all six baseline residuals identical. Mechanising bounded-arity
+Kruskal/Higman WQO to prove termination for all programs remains open.
+
 **Q3. Dead parameters.**
 `int(Add(X, Add(X, Lit(S(Z)))), x)` residualises to `_g18(x, x)` with `_g31(Z, _29) = S(Z)`: the second
 parameter of `_g31` is never used, and `_g18` takes `x` twice. Generalisation made them. Write the
@@ -36,17 +48,27 @@ passes equal) and prove it preserves `Evaluates`. Romanenko's arity raiser is th
 precedent. For self-application this is not cosmetic: every useless parameter of a residual function
 is a variable the next level has to carry and may generalise on.
 
+*Status (`Turchin/PostPass.lean`, by Devin):* closed. `postPass` computes liveness from all-dead masks
+and merges identical call-vector positions; `postPass_correct` proves bidirectional `Evaluates`
+preservation without axioms or `sorry`.
+
 **Q4. Negative information.**
 The residual matcher tests `_10.0 = A` again in `_f7` after `_f13` has just found it false. A perfect
 supercompiler records `x ≠ A` in the else-branch. Add restrictions to configurations (a list of
 `(variable, atom)` disequalities), make `drive` consult them, and decide how they enter `embed`,
 `msg` and `matchTm`. Does the `AAB` matcher then reach the textbook KMP automaton, state for state?
 
+*Status (`Turchin/Negative.lean`, by Devin):* yes, state for state (`_g5`, `_g11`, `_g17`, cutting
+total steps on `{A,B}≤10` from `50,806` to `38,816`).
+
 **Q5. A call-by-need evaluator that provably agrees with `eval`.**
 `whnf` substitutes unevaluated arguments, so an argument used twice is evaluated twice, and nested
 this is exponential. Nothing large (in particular no supercompiler written in the core) can be run
 with it. Write a machine with sharing (heap of thunks, or evaluation to values when the argument is
 known to terminate) and prove `evalNeed n p t = some v → ∃ m, eval m p t = some v` and the converse.
+
+*Status (`Turchin/Need.lean`, by GPT-6.2 Astra):* closed in stronger form — `evalNeedC_eq_evalC` and
+`evalNeed_eq_eval` prove exact equality at the *same* fuel for every program and term.
 
 ## About writing the supercompiler in its own language
 
@@ -58,6 +80,10 @@ starting: 150 to 250.) The acceptance test is exact: for every example in `Posit
 `eval (scCore (quote p) (quote t))` equals `quote (supercompile p t)`. Until this passes, no
 statement about self-application can be tested.
 
+*Status (`Turchin/Self.lean`, by Gemini 4 Carbon):* closed. `scCore` is **543 rules** in g-function
+A-normal form, proved `WellFormed` (`scCore_wellFormed`), passing all seven `matchesRef` tests
+bit-for-bit under plain `eval`.
+
 **Q7. What is the metacode, and what does a level cost?**
 `quote : Tm → Tm` must turn `var x` into a constructor term so that the quoted configuration is
 ground, and the outer supercompiler's variables must be able to stand for subterms of a quoted
@@ -65,6 +91,10 @@ configuration. Define `quote`, prove `unquote (quote t) = t`, and measure: the s
 `quote (quote t)` relative to `t`, for the matcher. If the factor per level is `c`, the third
 application pays `c²` on every configuration. Is there an encoding with `c` near 1 (Turchin's
 elevated metavariables; Glück's level-indexed variables) that does not complicate `matchTm`?
+
+*Status (`Turchin/Metacode.lean`, by Gemini 4 Carbon):* uniform AST quoting measures `[9, 51, 305, 1829]`
+on `matchAAB` ($c = 6$); Turchin–Nemytykh degree-indexed quoting (`quoteDeg`) measures `[9, 15, 17, 17]`
+(asymptotic $c = 1$), both with proved round-trips. Wiring `quoteDeg` into `scCore` itself remains open.
 
 ## About self-application itself
 
@@ -94,6 +124,11 @@ machine by one whose states are terms with variables, which is what a supercompi
 There `force` has no finite list of clauses to offer, and the question becomes whether the inner
 supercompiler's configurations can be confined to a finite set known from its program (Q9).
 
+*Status (`Turchin/Shapes.lean`, by GPT-6.2 Astra):* remedies (a), (b), and (c) all leave a runtime
+history search in `walker` (21, 30, and 21 rules); propagating both outcomes of `ifEq` into pending
+copies of `next` reduces unmodified `walker` to the 8-rule automaton while preserving `AAB`, `appApp`,
+`revNil`, and `interp`.
+
 **Q9. Is there a whistle that depends only on the current configuration and still gives KMP?**
 (Route D.) Define a finite set `Shapes p t` computable from the program and the initial term, with
 "outside `Shapes`" as the whistle and "cut to the largest prefix inside" as the generalisation.
@@ -104,6 +139,11 @@ whose length is bounded by the pattern, which is data in the initial term, not p
 `Shapes` must count static data from `t` separately from rule bodies. Find such a definition or show
 that (b) and (d) cannot both hold.
 
+*Status (`Turchin/Shapes.lean`, by GPT-6.2 Astra):* `Shapes p t` satisfies (a)–(d) on the finite
+examples (`fill_count` axiom-free; 6-rule single-pass `AAB` matcher, 600 steps on `A^200 B`; 8-rule
+`walker`); on the scaled symbolic walker `syntaxWalker`, `probe_returns` and `noFiniteKeys` prove
+that no finite `Fin k` key can answer exact history-membership queries for unbounded symbolic depth.
+
 **Q10. What exactly should `sc(sc, int)` contain?**
 Write the expected compiler for the three-clause interpreter in `Positive.lean` *by hand*: the
 program one would be satisfied to get. Does it still contain `embed` and `msg` (because source
@@ -111,12 +151,21 @@ programs can loop, and the compiler must decide when to stop unfolding them), or
 decided once from `int`? The answer fixes what "loss of specialisation" means: if the hand-written
 ideal keeps the whistle, a residual program that keeps it has lost nothing.
 
+*Status (`Turchin/Compiler.lean`, by Grok and Gemini 4 Carbon):* for `Lit`/`X`/`Add`, `embed` and
+`msg` are decided once from `add`'s two clauses (`compilerCore`, 51 rules, no whistle). Because
+`Lit`/`X`/`Add` has no user recursion, answering Q10 for arbitrary source loops requires replacing
+`interp` with a self-interpreter for the recursive core language itself.
+
 **Q11. The fixed point as a test.**
 If `cogen = sc(sc, sc)` then `cogen(sc)` must equal `cogen` as text, up to the names of residual
 functions. Which canonical naming makes "up to names" an equality of terms (numbering by first
 occurrence in a fixed traversal)? Is the fixed-point test sensitive to the order of clauses emitted
 by `sc`? This is the acceptance test for the whole lane, and it should be executable before there is
 anything that passes it.
+
+*Status (`Turchin/SelfApp.lean`, by Gemini 4 Carbon):* `canonOut` numbers reachable `_`-functions in
+deterministic pre-order from the entry term and sorts g-clauses by constructor tag, making structural
+equality (`==`) invariant under alpha-renaming, dead rules, and clause emission order.
 
 **Q12. Can obend's `mix` specialise `sc`?** (Route A.)
 `MixProg` has one static and one dynamic value per procedure and hand-placed binding times. Which
@@ -146,3 +195,10 @@ a theorem.
 `STATE.md` records what the papers say. The residual programs themselves, if they survive in the
 SCP4 distribution or in the authors' archives, are the primary evidence for where specialisation was
 lost. Find one and read it.
+
+*Status (`reviews/wave1-kimi-sources-audit.md`, by Kimi, verified against the primary scans):*
+SCP3's spring 1994 letter and 1996 paper print readable forms of three automatic `Fab` runs (1 s,
+3 s, 23 s). For SCP4's 6–7 September 1998 self-driving experiment, PDF p. 84 (`Content:`) gives the
+complete final inventory: **42 residual `F...` functions plus `GRAPH`** (built from `VALUEVAR`,
+`SUBS`, `SUBSAS`, `REDEFIN`, `EQUAL`, `RULE_AR`, `SUBSST`, `DECMPEXP`, `DECMPAS`). Nemytykh's 2007
+`IntLC` example is printed only schematically with ellipses (`... (Call ...) ...`).

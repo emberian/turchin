@@ -169,8 +169,9 @@ is certified independently of how good it is.
   not finish in hours; the log of SCP4's run on its own driver shows function names up to `F25250`. A
   checker run by `cv_compute` over a graph of that size is hours (svenvs's KMAC theory alone takes
   more than one).
-- The proof would be the first of its kind. No mechanised development in any prover has a fold
-  proved correct for a language with recursion.
+- The corresponding fold and generalisation checks for this repository's recursive call-by-name core
+  are now mechanised in `Turchin/Graph.lean` and `Turchin/Check.lean` (`checkGraph_sound`). Route B
+  still needs a proof for CakeML's call-by-value semantics.
 - `exp` includes much the supercompiler will not handle. A fragment predicate (like `ofrag`) has to
   be part of the theorem, and the supercompiler's own translated code has to satisfy it. The
   translator emits code using library functions and pattern-match compilation that may fall outside.
