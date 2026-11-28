@@ -578,4 +578,59 @@ def onRun (n : Nat) : Option (Tm × Nat × Nat) :=
 
 #eval [onRun 2, onRun 20, onRun 200]
 
+/-! ## Two more: a fold through a context, and a generalisation -/
+
+def lists : Prog :=
+  [ { name := "app", pat := some ("Nil", []), params := ["ys"], body := v "ys" }
+  , { name := "app", pat := some ("Cons", ["x", "xs"]), params := ["ys"],
+      body := cons (v "x") (call "app" [v "xs", v "ys"]) }
+  , { name := "rev", pat := some ("Nil", []), params := ["acc"], body := v "acc" }
+  , { name := "rev", pat := some ("Cons", ["x", "xs"]), params := ["acc"],
+      body := call "rev" [v "xs", cons (v "x") (v "acc")] } ]
+
+def showSc (p : Prog) (t : Tm) : String :=
+  match supercompile 200 p t with
+  | some (p', t') => s!"{t.pp}  ==>  {t'.pp}\nwhere\n{p'.pp}"
+  | none => "out of fuel"
+
+/-- Double append: the intermediate list disappears (one traversal of `xs`, then `ys`). -/
+def appApp : Tm := call "app" [call "app" [v "xs", v "ys"], v "zs"]
+#eval IO.println (showSc lists appApp)
+
+/-- Reverse with an accumulator: `rev(xs', x : Nil)` embeds `rev(xs, Nil)`, the whistle blows, and the
+    ancestor is generalised to `rev(xs, _a)`. Nothing is gained; the point is that it stops. -/
+def revNil : Tm := call "rev" [v "xs", nil]
+#eval IO.println (showSc lists revNil)
+
+/-- Agreement of original and residual on all closing substitutions of `A`/`B` strings up to length `n`
+    for each of the variables `xs`. -/
+def agree (p : Prog) (t : Tm) (xs : List String) (n : Nat) : Option Bool :=
+  (supercompile 200 p t).bind fun (p', t') =>
+    let rec go : List String → Subst → Option Bool
+      | [], σ =>
+        match eval 500 p (t.subst σ), eval 500 p' (t'.subst σ) with
+        | some a, some b => some (a == b)
+        | _, _ => none
+      | x :: rest, σ => (strings n).foldlM (init := true) fun ok s => (go rest ((x, strOf s) :: σ)).map (ok && ·)
+    go xs []
+
+#eval (agree lists appApp ["xs", "ys", "zs"] 3, agree lists revNil ["xs"] 6)
+
+/-! ## The first Futamura projection, on the smallest interpreter that has one -/
+
+/-- An interpreter for expressions `Lit n | X | Add a b` over unary numbers, with one input `x`. -/
+def interp : Prog :=
+  [ { name := "int", pat := some ("Lit", ["n"]), params := ["x"], body := v "n" }
+  , { name := "int", pat := some ("X", []), params := ["x"], body := v "x" }
+  , { name := "int", pat := some ("Add", ["a", "b"]), params := ["x"],
+      body := call "add" [call "int" [v "a", v "x"], call "int" [v "b", v "x"]] }
+  , { name := "add", pat := some ("Z", []), params := ["y"], body := v "y" }
+  , { name := "add", pat := some ("S", ["m"]), params := ["y"],
+      body := .app (.con "S") [call "add" [v "m", v "y"]] } ]
+
+/-- The source program `x + (x + 1)`. Supercompiling the interpreter on it leaves no `int`, no `Add`
+    and no `Lit`: the residual program is the compiled program. -/
+def src : Tm := .app (.con "Add") [atom "X", .app (.con "Add") [atom "X", .app (.con "Lit") [.app (.con "S") [atom "Z"]]]]
+#eval IO.println (showSc interp (call "int" [src, v "x"]))
+
 end Turchin
