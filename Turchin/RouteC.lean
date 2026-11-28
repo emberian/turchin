@@ -657,8 +657,10 @@ def unpack : List String → Term → Term
   | x :: xs, body =>
     letE x (prim "left" (v "arg")) (letE "arg" (prim "right" (v "arg")) (unpack xs body))
 
+/-- `nodes`: every recorded configuration whose residual body is complete,
+with that body. Only those in `used` reach the residual program. -/
 structure Gen where
-  funs : Prog := []
+  nodes : List (Node × Term) := []
   used : List String := []
   next : String := "$"
 
@@ -717,7 +719,9 @@ partial def forceVar (p : Term) (hist : List Node) (d : String) (s : State) :
   | none =>
     let r ← runCall p hist g vb { s with
       k := unit, defs := others.filter fun (n,_,_) => inner.contains n }
-    return ([(d, r)], { s with defs := others.filter fun (n,_,_) => !inner.contains n })
+    let s' := { s with defs := others.filter fun (n,_,_) => !inner.contains n }
+    -- A result that is already a value needs no name.
+    return if ready r then ([], s'.subst d (norm r)) else ([(d, r)], s')
 
 /-- A call configuration. Unfold it and look ahead: if the machine reaches
 another call or a value without emitting code, this one is transient and is
@@ -725,23 +729,34 @@ not recorded. Otherwise fold, generalise, split or record it, in that order. -/
 partial def runCall (p : Term) (hist : List Node) (f : String) (arg : Term) (s : State) :
     G Term := do
   let some body := assoc (atom f) p | failure
-  let out ← advance p { s with ctl := body, env := some (bind (atom "arg") arg unit), memo := [] }
-  match out with
+  let enter : State := { s with ctl := body, env := some (bind (atom "arg") arg unit) }
+  match ← advance p enter with
   | .call f' arg' s' => runCall p hist f' arg' s'
-  | .done _ | .stuck _ => finish p hist out
+  | .done s' => settle p hist s'
+  | .stuck e => return e
   | _ =>
     let (key, bound) := mkKey f arg s
     if let some (n, args) := hist.findSome? fun n => (foldTo n key bound).map (n, ·) then
       modify fun g => { g with used := n.name :: g.used }
       return invoke n.name (tuple args)
+    -- A completed configuration elsewhere in the graph: the same one up to renaming.
+    let twin := (← get).nodes.findSome? fun (n, _) =>
+      match foldTo n key bound with
+      | some args => if args.all isVar0 && args.eraseDups.length == args.length then some (n, args) else none
+      | none => none
+    if let some (n, args) := twin then
+      modify fun g => { g with used := n.name :: g.used }
+      return invoke n.name (tuple args)
+    -- The body of a residual function may rely on its configuration only, so
+    -- what was learnt about primitives outside it is dropped here.
     let record : G Term := do
       let name := (← get).next
       modify fun g => { g with next := "$" ++ name }
       let params := (varsAcc key []).filter (!bound.contains ·)
-      let r ← finish p (⟨name, key, params, bound, (kList s.k).length⟩ :: hist) out
-      if (← get).used.contains name then
-        modify fun g => { g with funs := (name, unpack params r) :: g.funs }
-        return invoke name (tuple (params.map v))
+      let node : Node := ⟨name, key, params, bound, (kList s.k).length⟩
+      let r ← runState p (node :: hist) { enter with memo := [] }
+      modify fun g => { g with nodes := (node, unpack params r) :: g.nodes }
+      if (← get).used.contains name then return invoke name (tuple (params.map v))
       else return r
     let some anc := hist.find? fun n => embeds n.key key | record
     let (g, ms) := msgT anc.key key { fresh := s.fresh, pairs := [] }
@@ -768,7 +783,7 @@ partial def runCall (p : Term) (hist : List Node) (f : String) (arg : Term) (s :
         match deferred s arg, arg with
         | some d, _ =>
           let (bs, s') ← forceVar p hist d sv
-          return wrap bs (← runCall p hist f arg s')
+          return wrap bs (← runCall p hist f s'.ctl s')
         | none, var 0 _ => record
         | none, _ =>
           return letE s.fresh arg
@@ -791,7 +806,7 @@ partial def runCall (p : Term) (hist : List Node) (f : String) (arg : Term) (s :
         match live.find? (outside.contains ·) with
         | some d =>
           let (bs, s') ← forceVar p hist d sv
-          return wrap bs (← runCall p hist f arg s')
+          return wrap bs (← runCall p hist f s'.ctl s')
         | none =>
           let r ← runCall p hist f arg { s with
             k := top, defs := s.defs.filter fun (n,_,_) => live.contains n }
@@ -808,7 +823,8 @@ stays a residual call. -/
 def scC (budget : Nat) (p : Prog) (e : Term) : Option (Prog × Term) :=
   let env := (fv0 e).eraseDups.foldr (fun x acc => bind (atom x) (v x) acc) unit
   (((runState (table p) [] { ctl := e, env := some env }).run {}).run budget).map
-    fun ((t, g), _) => (g.funs.reverse, t)
+    fun ((t, g), _) => ((g.nodes.reverse.filter fun (n, _) => g.used.contains n.name).map
+      fun (n, body) => (n.name, body), t)
 
 /-! ## Object implementation
 
@@ -1126,6 +1142,22 @@ def showC (r : Option (Prog × Term)) : String :=
 #eval compareRun Turchin.interp (Turchin.call "int" [Turchin.src,Turchin.v "x"])
   (one "x" ((List.range 8).map numeral))
 #eval compareRun Turchin.walkerForced Turchin.walkL0 (one "i" (words 6))
+
+private def runOf (source : Turchin.Prog) (goal : Turchin.Tm) (σ : Turchin.Subst) : Option (Nat × Nat) := do
+  let p := port source
+  let e := fromSGJ goal
+  let (q,r) ← scC 200000 p e
+  let env ← envOf σ
+  return (← ticks p e env, ← ticks q r env)
+
+private def run (c : String) (n : Nat) (last : List String) := Turchin.strOf (List.replicate n c ++ last)
+
+#eval [10,20,40].map fun n => runOf Turchin.naive Turchin.matchAAB [("s", run "A" n ["B"])]
+#eval [10,20,40].map fun n => runOf Turchin.lists Turchin.appApp
+  [("xs", run "A" n []), ("ys", run "B" 3 []), ("zs", run "A" 3 [])]
+#eval [10,20,40].map fun n => runOf Turchin.lists Turchin.appApp
+  [("xs", run "A" 3 []), ("ys", run "B" n []), ("zs", run "A" 3 [])]
+#eval [10,20,40].map fun n => runOf Turchin.lists Turchin.revNil [("xs", run "A" n [])]
 
 -- Positive information is observable in the emitted syntax.
 #guard (scC 100 [] (branch (eq (v "x") (atom "A")) (v "x") (v "z"))).map Prod.snd ==
