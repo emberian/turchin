@@ -1,5 +1,6 @@
 import Turchin.Compiler
 import Turchin.Graph
+import Turchin.Drive
 import Std.Data.String.ToNat
 
 namespace Turchin
@@ -438,8 +439,87 @@ theorem compileInterp_preserves {e : Tm} (he : IsExpr e) (σ : Subst) (w : Tm)
   rw [eq]
   exact fun _ => ⟨Sim.evaluates (value_sim val),Sim.evaluates (value_sim val)⟩
 
+/-- A closed computation can call an interpreter function that has been eliminated. -/
+theorem closed_thunk_counterexample :
+    ∃ e x w, IsExpr e ∧ x.fv = [] ∧ Evaluates interp (interpret e x) w ∧
+      ¬ Evaluates (compileInterp e).1 ((compileInterp e).2.subst [("x",x)]) w := by
+  let x := interpret (.app (.con "Lit") [atom "Z"]) (atom "A")
+  refine ⟨atom "X",x,atom "Z",.varX,rfl,⟨5,rfl⟩,?_⟩
+  rintro ⟨n,hn⟩
+  obtain ⟨_,_,_,_,he,_,_⟩ := normal_head.mp (normal_of_eval hn)
+  exact no_head_of_missing (p := []) (f := "int") rfl he
+
+private theorem normal_con (ps : Pairs (Normal p) xs ys) :
+    Normal p (.app (.con c) xs) (.app (.con c) ys) :=
+  normal_head.mpr ⟨_,_,_,_,.con,rfl,ps⟩
+
+private theorem core_quote_num (hn : IsNum n) :
+    Normal compilerCore (call "cQuoteNum" [n]) (quoteTm n) := by
+  induction hn with
+  | zero => exact normal_of_eval (n := 6) rfl
+  | @succ n _ ih =>
+    apply (contract_normal (contract_g (p := compilerCore) (f := "cQuoteNum")
+      (d := "S") (ds := [n]) (rs := []) rfl rfl)).mpr
+    apply normal_con
+    exact .cons (normal_of_eval (n := 7) rfl)
+      (.cons (normal_con (.cons ih (.cons (normal_con .nil) .nil))) .nil)
+
+/-- The object-language compiler returns the exact quotation on every literal. -/
+theorem compilerCore_literal (hn : IsNum n) :
+    Evaluates compilerCore (call "compileTop" [.app (.con "Lit") [n]])
+      (quoteOut (some (compileInterp (.app (.con "Lit") [n])))) := by
+  apply Normal.evaluates
+  let lit := Tm.app (.con "Lit") [n]
+  apply (contract_normal (contract_f (p := compilerCore) (f := "compileTop") (as := [lit]) rfl)).mpr
+  have inner := contract_g (p := compilerCore) (f := "cComp") (d := "Lit") (ds := [n])
+    (rs := [atom "BZ",nil]) rfl (u := .app (.con "Triple") [call "cQuoteNum" [n],atom "BZ",nil]) rfl
+  apply (contract_normal ((Frame.g "cFinish" []).contract (p := compilerCore) rfl inner)).mpr
+  apply (contract_normal (contract_g (p := compilerCore) (f := "cFinish") (d := "Triple")
+    (ds := [call "cQuoteNum" [n],atom "BZ",nil]) (rs := []) rfl rfl)).mpr
+  apply normal_con
+  exact .cons (normal_con (.cons (normal_of_eval (n := 6) rfl) (.cons (core_quote_num hn) .nil))) .nil
+
+private theorem eval_unique {p : Prog} {s u v : Tm}
+    (h : Evaluates p s u) (h' : Evaluates p s v) : u = v := by
+  obtain ⟨n,hn⟩ := h
+  obtain ⟨m,hm⟩ := h'
+  obtain ⟨⟨_,i⟩,h₁,rfl⟩ := Option.map_eq_some_iff.mp hn
+  obtain ⟨⟨_,j⟩,h₂,rfl⟩ := Option.map_eq_some_iff.mp hm
+  have e := Need.reference_mono (q := (.normal,s)) (Nat.le_max_left n m) h₁
+  rw [Need.reference_mono (q := (.normal,s)) (Nat.le_max_right n m) h₂] at e
+  cases e; rfl
+
+private def dynamicExpr := Tm.app (.con "Add") [atom "X",.app (.con "Lit") [atom "Z"]]
+private def coreResult : Prog × Tm :=
+  ([⟨"_g0",some ("Z",[]),[],atom "Z"⟩,
+    ⟨"_g0",some ("S",["_0"]),[],succT (call "_g0" [v "_0"])⟩],call "_g0" [v "x"])
+
+set_option maxRecDepth 8192 in
+/-- The object code emits FnG/GenV names. The Lean compiler emits _c/_m names.
+    Their first dynamic copy already distinguishes the literal quotations. -/
+theorem compilerCore_names :
+    IsExpr dynamicExpr ∧
+    Evaluates compilerCore (call "compileTop" [dynamicExpr]) (quoteOut (some coreResult)) ∧
+    (coreResult.1.map (canonRule [("_g0","_c0")]), renameFnsTm [("_g0","_c0")] coreResult.2) =
+      ((compileInterp dynamicExpr).1.map (canonRule []), (compileInterp dynamicExpr).2) ∧
+    ¬ Evaluates compilerCore (call "compileTop" [dynamicExpr]) (quoteOut (some (compileInterp dynamicExpr))) := by
+  have run : Evaluates compilerCore (call "compileTop" [dynamicExpr]) (quoteOut (some coreResult)) :=
+    by
+      have agrees : (eval 100 compilerCore (call "compileTop" [dynamicExpr])).any
+          (· == quoteOut (some coreResult)) := by decide +kernel
+      cases eq : eval 100 compilerCore (call "compileTop" [dynamicExpr]) with
+      | none => rw [eq] at agrees; contradiction
+      | some u => rw [eq] at agrees; exact ⟨100,eq.trans (congrArg some (eq_of_beq agrees))⟩
+  refine ⟨.add .varX (.lit .zero),run,rfl,fun h => ?_⟩
+  have sep : (quoteOut (some coreResult) == quoteOut (some (compileInterp dynamicExpr))) = false :=
+    by decide +kernel
+  rw [← eval_unique run h,beq_self_eq_true] at sep
+  contradiction
+
 #print axioms compileInterp_related
 #print axioms compileInterp_preserves
+#print axioms compilerCore_literal
+#print axioms compilerCore_names
 
 end CompilerSound
 end Turchin
