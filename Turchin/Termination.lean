@@ -4,7 +4,31 @@ import Turchin.Shapes
 import Turchin.PostPass
 import Turchin.Open
 
-/-! The ranked signature of a run, and termination control for positive driving. -/
+/-! # The ranked signature of a run, and a total positive driver (Q2)
+
+`scTotal : Prog → Tm → Prog × Tm` is a second driver, not `Positive.sc` with a proof attached.
+It is defined by well-founded recursion on `(global history, transient history, termRank)`,
+and Lean accepting that definition is the termination result: it holds for every program and
+term, well formed or not. The order is well founded because `Positive.embed`, the Boolean the
+whistle calls, has no infinite bad sequence over the finite ranked signature of a run
+(`Wqo.embed_wqo_on_ranked_sig`, used in `extension_wf`).
+
+Where `scTotal` differs from `Positive.sc`:
+
+* the whistle is also consulted on transient nodes, against the transient ancestors since the
+  last global one; a transient hit splits the node;
+* a rollback is thrown only after checking `g.subst θa = ancestor` and `g.subst θb = node`
+  (`strict_generalization` then gives the rank decrease); otherwise the node is split;
+* a recursive request at an unchanged history is made only if `termRank` strictly decreases.
+  If it does not, the piece is left as a source term (`retry`), and `finish` keeps the source
+  clauses reachable from the residual term. On `f(a,b) = f(a,S(b))` at `f(z,z)` the output is
+  the source program and the term `f(z,S(z))`.
+
+What is proved about it: totality (the definition) and `scTotal_eventually` (the fuelled
+reading of the same node computation agrees with it from some fuel on). What is not proved:
+any relation between its output and the meaning of its input (`ScTotalPreserves` below is
+that statement, open), and any relation to `Positive.sc` beyond the `#guard` at the end of
+this file, which compares the two outputs on the six benchmarks. -/
 namespace Turchin.Termination
 open Wqo
 
@@ -855,24 +879,32 @@ private def finish (p : Prog) (t : Tm) : Result (initial p t) → Prog × Tm
   | .ok (r,st) => (Shapes.reachable (st.defs.reverse ++ p) r,r)
   | .error back => False.elim (List.not_mem_nil back.present)
 
-/-- Fuel-free positive supercompilation. Both histories and the retry rank participate
-in the well-founded recursion. An escaped rollback at the empty history is impossible. -/
+/-- Positive supercompilation without fuel, total on every program and term. Both histories
+and the retry rank participate in the well-founded recursion. An escaped rollback at the
+empty history is impossible. The residual program is the emitted rules followed by the source
+rules, cut down to what the residual term reaches. -/
 def scTotal (p : Prog) (t : Tm) : Prog × Tm :=
   finish p t (runNode p (input_over p t).1 (initial p t))
 
-/-- Depth-clock interpretation of exactly the same recursive requests. -/
+/-- Depth-clock interpretation of exactly the same recursive requests: `none` when a chain
+of nested requests is longer than `fuel`. -/
 def scTotalFuel (fuel : Nat) (p : Prog) (t : Tm) : Option (Prog × Tm) :=
   (runFuel p (input_over p t).1 fuel (initial p t)).map (finish p t)
 
+/-- The fuelled reading agrees with the total one from some fuel on. This is adequacy of
+`scTotalFuel`; termination itself is the definition of `scTotal`. -/
 theorem scTotal_eventually (p : Prog) (t : Tm) :
     ∃ n, ∀ m ≥ n, scTotalFuel m p t = some (scTotal p t) := by
   obtain ⟨n,h⟩ := runFuel_adequate p (input_over p t).1 (initial p t)
   exact ⟨n,fun m hm => by simp [scTotalFuel,scTotal,h m hm]⟩
 
-theorem scTotal_fuel_exists (p : Prog) (t : Tm) (_ : WellFormed p) :
-    ∃ fuel res, scTotalFuel fuel p t = some res := by
-  obtain ⟨n,h⟩ := scTotal_eventually p t
-  exact ⟨n,_,h n (Nat.le_refl _)⟩
+/-- Open: semantic preservation for the total driver, in the form `Positive.Preserves` asks
+for `supercompile`. Nothing in this repository proves or refutes it. `Check.checkGraph` cannot
+be applied to an `scTotal` run as it stands, since the run does not record its node equations. -/
+def ScTotalPreserves : Prop :=
+  ∀ (p : Prog) (t : Tm), WellFormed p → Hygienic p t →
+    ∀ (σ : Subst) (v : Tm), Closes σ t →
+      (Evaluates p (t.subst σ) v ↔ Evaluates (scTotal p t).1 ((scTotal p t).2.subst σ) v)
 
 /-! The reference driver has an infinite purely transient run even on closed input. -/
 namespace Original
@@ -946,5 +978,32 @@ end Original
 #print axioms generated_over
 #print axioms scTotal
 #print axioms scTotal_eventually
-#print axioms scTotal_fuel_exists
+
+/-! ## Comparison with the fuelled drivers on the six benchmarks
+
+Rule for rule and in the same order, `scTotal` returns what `Positive.supercompile 200` and
+`Positive.supercompileFixed 200` return. This is a check by evaluation on six inputs. -/
+
+private def sameRule (a b : Rule) : Bool :=
+  a.name == b.name && a.pat == b.pat && a.params == b.params && a.body == b.body
+
+private def sameOutput (a b : Prog × Tm) : Bool := a.1.isEqv b.1 sameRule && a.2 == b.2
+
+private def benchmarks : List (Prog × Tm) :=
+  [(naive,matchAAB),(lists,appApp),(lists,revNil),(interp,call "int" [src,v "x"]),
+   (walker,walkL0),(walkerForced,walkL0)]
+
+#guard benchmarks.all fun (p,t) =>
+  let r := scTotal p t
+  (supercompile 200 p t).any (sameOutput r) && (supercompileFixed 200 p t).any (sameOutput r) &&
+    (scTotalFuel 200 p t).any (sameOutput r)
+
+-- The two inputs on which the fuelled drivers fail at every fuel.
+#guard sameOutput (scTotal Original.growing (call "f" [atom "Z"]))
+  ([⟨"_f5",none,["_3.s0"],call "_f5" [.app (.con "S") [v "_3.s0"]]⟩],call "_f5" [.app (.con "S") [atom "Z"]])
+
+private def repeated : Prog := [⟨"f",none,["a","b"],call "f" [v "a",.app (.con "S") [v "b"]]⟩]
+#guard sameOutput (scTotal repeated (call "f" [v "z",v "z"]))
+  (repeated,call "f" [v "z",.app (.con "S") [v "z"]])
+
 end Turchin.Termination

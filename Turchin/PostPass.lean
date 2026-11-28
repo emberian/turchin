@@ -16,9 +16,14 @@ The residual programs `sc` emits carry two kinds of useless parameters:
 The pass is `postPass : Prog → Tm → Prog × Tm`; it computes masks per function name and applies
 `txProg` / `txTm`. The correctness theorem at the end:
 
-    postPass_correct : WellFormed p → ArityOk p t → MergeOk p t →
-      ∀ σ v, (∀ x u, σ.lookup x = some u → u.isValue = true) →
-        (Evaluates p (t.subst σ) v ↔ Evaluates p' ((tx t).subst σ) v)
+    postPass_correct : WellFormed p → (∀ r ∈ p, r.params = paramsOf p r.name) → ArityOk p t →
+      (∀ x u, (x, u) ∈ σ → u.isValue = true) →
+        ∀ v, Evaluates p (t.subst σ) v ↔ Evaluates (postPass p t).1 ((postPass p t).2.subst σ) v
+
+The theorem is about `postPass` itself, for every program and term that satisfy the three
+hypotheses: `WellFormed`, every clause of a function listing the same parameter names, and
+every call having the arity of its definition (`ArityOk`). That the output of `sc` satisfies
+the last two is not proved anywhere; on the examples below the pass is run by `#eval` only.
 
 The proof is an *exact* simulation: `whnf n p' (tx s) = (whnf n p s).map (tx, id)`. No fuel
 is lost or gained because the transform only deletes arguments; dead parameters never occur in

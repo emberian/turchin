@@ -24,10 +24,14 @@ followed immediately by a renaming fold on `S(m)`. That outcome is a fixed prope
    is tested below and proved separately).
 2. **Object-language compiler (`compilerCore : Prog`)**: the same compiler written as
    **51 rules** of `Positive.lean`'s core language (proved `WellFormed` via
-   `compilerCore_wellFormed` and `#guard`-checked `Hygienic`),
-   producing `quoteOut (compileInterp src)` directly under `eval`. On `x + (x + 1)` it
-   takes **173 unfoldings** against `scCore`'s **14,528 unfoldings** (~84× fewer steps)
-   and emits no dead parameter.
+   `compilerCore_wellFormed` and `#guard`-checked `Hygienic`). Under `eval` it produces the
+   quotation of a program that equals `compileInterp src` up to the generated names; this
+   is a `#guard` on the ten `interpSamples` below, not a theorem. `CompilerSound.lean`
+   proves it for literals (`compilerCore_literal`) and for one dynamic sum
+   (`compilerCore_names`, which also shows the names differ); the semantic theorems there
+   are about the Lean function `compileInterp`. On `x + (x + 1)` it takes
+   **173 unfoldings** against `scCore`'s **14,528 unfoldings** (~84× fewer steps) and
+   emits no dead parameter (`#guard` below).
 3. **Looping source language (`interpLoop`, `compileLoopProg`)**: even when the source
    language has loops (`Down` global, `Spin` transient), `Down` folds by instantiation
    with zero whistles and `Spin` (`ev(Spin, x) = ev(Spin, S(x))`) is missed by `sc`'s
@@ -350,11 +354,11 @@ def interpSamples : List (String × Tm) :=
       eval 2000 pCore (tCore.subst σ) == v0
   | _, _ => false
 
-#eval
+#guard
   ( compilerCore.length
   , (evalC 5000 compilerCore (call "compileTop" [src])).map Prod.snd
   , (evalC 50000 scCore (scCoreCall 20 interp (call "int" [src, v "x"]))).map Prod.snd
-  )
+  ) == (51, some 173, some 14528)
 
 /-! ## 4. Looping source language (`interpLoop`) -/
 
