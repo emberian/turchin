@@ -1,0 +1,36 @@
+# Klyuchnikov, Romanenko 2011/2012: MRSC toolkit and multi-result supercompilation
+
+STATUS: Keldysh preprint 77 (2011) and the META 2012 paper obtained; **the PSI 2011 paper not obtained**.
+
+**Citations.**
+- (K) Ilya G. Klyuchnikov, Sergei A. Romanenko. "MRSC: a toolkit for building multi-result supercompilers." Keldysh Institute Preprints, No. 77, Moscow, 2011. Fetched from https://keldysh.ru/papers/2011/source/prep2011_77_eng.pdf . On disk: `paperbin/klyuchnikov-romanenko2011-mrsc-toolkit-multi-result-supercompilers.pdf` / `.txt` (1116 lines).
+- (F) Ilya G. Klyuchnikov, Sergei A. Romanenko. "Formalizing and Implementing Multi-Result Supercompilation." In *Proceedings of the Third International Valentin Turchin Workshop on Metacomputation (META 2012)*, Pereslavl-Zalessky, 2012. Fetched from http://meta2012.pereslavl.ru/papers/2012_Klyuchnikov_Romanenko__Formalizing_and_Implementing_Multi-Result_Supercompilation.pdf . On disk: `paperbin/klyuchnikov-romanenko2012-formalizing-implementing-multi-result-supercompilation.pdf` / `.txt` (1097 lines).
+- (B) Ilya Klyuchnikov, Sergei A. Romanenko. "Multi-result supercompilation as branching growth of the penultimate level in metasystem transitions." In *Perspectives of Systems Informatics (PSI 2011)*, LNCS 7162, Springer, 2012, pp. 210-226 (pages from memory, unverified). DOI 10.1007/978-3-642-29709-0_19. **Not obtained**: Springer paywall; the citeseerx copy (10.1.1.214.6654) redirects to the Internet Archive, which was returning its "temporarily offline" page during this session.
+- SPSC ("a simple supercompiler in Scala", Klyuchnikov and Romanenko, 2009; repository https://github.com/sergei-romanenko/spsc): cited only, not fetched. A direct implementation of the Sørensen-Glück 1995 algorithm for the first-order language SLL with an explicit tree (from memory, unverified).
+
+## What they say that matters
+
+- **Multi-result**: when the whistle blows there are several possible generalisations, and "generalise" versus "keep driving" is itself a choice. A multi-result supercompiler explores the alternatives and returns a *set* of residual graphs, to be filtered by a criterion (smallest, provably safe, etc.).
+- **Rules** (K Section 3, F): a supercompiler is a set of rewriting rules over a partially built graph of configurations with a current node `beta`. Three rule sets, each with rules `Fold`, `Drive`, `Rebuild`: SC (single-result: if the whistle blows a rebuilding must be done, otherwise rebuilding is prohibited and a driving step must be done), NDSC (non-deterministic, no whistle), MRSC (`Drive` as in SC, `Rebuild` as in NDSC: rebuilding is allowed whether or not the whistle blows; the whistle only makes `Drive` inapplicable). Consequence stated in (K): whistle and generalisation are completely decoupled. A graph where fold is impossible, the whistle blows, and no rebuilding exists is "unworkable" and is discarded (grep `has come to an impasse`).
+- **Data structures** (K Section 4): two graph representations. `TGraph`: a tree with parent links, straightforward, but each alternative needs its own copy. `SGraph`: based on **spaghetti stacks**; the Scala case class has three fields, `incompleteLeaves`, `completeLeaves`, `completeNodes` (each a `List[SNode[C, D]]`), and a graph is complete when `incompleteLeaves` is empty (K lines 730-735). That nodes point to their parents so that alternative graphs share history physically is my reading of "spaghetti stack" (from memory, unverified against the Scala source). Five basic build steps, each a Scala value of type `GraphStep[C, D]` executed by an interpreter over the current graph: `CompleteCurrentNodeStep`, `FoldStep`, `AddChildNodesStep`, `RebuildStep` ("lower rebuilding": replace the configuration in the current node), `RollbackStep` ("upper rebuilding": delete the corresponding sub-graph) (K lines 828-838; grep `performs an upper rebuilding of the graph`). The supercompiler's logic is supplied through an abstraction `GraphRewriteRules`.
+- **Correctness**: (K) and (F) say transformation relations are "useful for proving the correctness of supercompilers" and that the relation "ensures the correctness of transformations over graphs of configurations" relative to the operational semantics; neither contains a proof. The mechanised model is the later Agda work (`en-2014-grechanik-klyuchnikov-romanenko-staged-mrsc.md`), and it does not prove semantic correctness either.
+- **The phrase "branching growth of the penultimate level"** is Turchin's law about metasystem transitions (after a new control level forms, the level below it diversifies). (K) applies it to the research field: once the object of study became "ways of constructing supercompilers", supercompilers diversified. It is not a claim about applying a supercompiler to a supercompiler. I could not read (B) to check whether it says more.
+- **Self-application**: not discussed in (K) or (F). MRSC is a Scala library; object languages are small first-order/higher-order toys and counter systems.
+- **Cost**: the number of graphs is exponential in the number of whistle events; (K)/(F) give counts for small examples (not extracted). Krustev's "Controlling the size of supercompiled programs using multi-result supercompilation" (arXiv:2006.02204, on disk as `paperbin/krustev2020-controlling-size-supercompiled-programs-multi-result.pdf`) uses the multi-result set to pick the smallest residual program and attributes code explosion to "the unrestricted duplication of subexpressions during driving" (grep `unrestricted duplication of`).
+
+## Verbatim quotes
+
+(K) Section 1 (lines 133-140; grep `the true interest is in investigating the ways of constructing supercompilers`):
+> "Thus, while initially the topic of research was believed to be the supercompiler, it became apparent later that the true interest is in investigating the ways of constructing supercompilers."
+> "It can be seen as a manifestation of the general law of 'branching growth of the penultimate level' [33]."
+
+(K) Section 2 (lines 277-280; grep `based on spaghetti-stacks`):
+> "MRSC provides two data-structures meant for representing graphs of configurations: TGraph (based on trees) and SGraph (based on spaghetti-stacks). An explanation is given as to why SGraph is more appropriate in the case of multi-result supercompilation."
+
+(K) Section 3.3 (lines 639-641; grep `completely decouple the whistle from the`):
+> "[in the case] of the MRSC-rules a configuration can be rebuilt even if the whistle is silent. The consequence is that the MRSC-rules completely decouple the whistle from the generalization algorithm"
+
+## Notes for the design
+
+- The rule vocabulary (Fold / Drive / Rebuild, plus Rollback as a build step, over a graph with a current node) is a compact, implementation-neutral way to state a supercompiler, and it is what Krustev 2014 and the Agda model formalise (in big-step form, without Rollback).
+- Multi-result is relevant to self-application for one concrete reason: under self-application the outer supercompiler's generalisation choices decide whether the residual program is a compiler or an interpreter with the supercompiler inlined. A single-result whistle picks one; a multi-result run with a size or "no residual call to the whistle" filter could search for the good one. Nobody in the sources read here tried this.
