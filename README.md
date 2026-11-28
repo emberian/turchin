@@ -22,7 +22,7 @@ generalisation exists yet in any prover.
   generalisation, residualisation. It is about 350 lines of definitions. Its `#eval`s turn the naive
   string matcher with the pattern `AAB` into a matcher that never backs up, fuse a double `append`,
   generalise an accumulating `reverse`, compile a small expression through its interpreter, and
-reproduce in ten rules the reason self-application is hard (and one way round it). The
+  reproduce in ten rules the reason self-application is hard (and one way round it). The
   statement that the output program computes what the input did (`Turchin.Preserves`) is written
   down and tested on small inputs; it is not proved.
 - `STATE.md`: what has been built since 1970, by whom, what each system could not do, and for every
