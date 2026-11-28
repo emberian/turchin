@@ -254,21 +254,35 @@ private theorem embedAll_map (v : α → Tm)
   | skip p ih => have := length_le p; simp at eqn; omega
   | cons r _ ih => simp_all [embedAll]
 
+private theorem head_beq_self (h : Head) : (h == h) = true := by
+  cases h <;> simp [reduceBEq]
+
 private theorem couple (h : label x = label y)
     (rel : embedAll (children x) (children y) = true) : embed x y = true := by
   cases x <;> cases y <;> simp_all [label,children,embed]
   obtain ⟨rfl,_⟩ := h
   left
-  exact (show ∀ h : Head, (h == h) = true by intro h; cases h <;> simp [reduceBEq]) _
+  exact head_beq_self _
 
-/-- Kruskal for the actual positional coupling test. Several arities may belong to the same head. -/
-theorem embed_wqo_on_ranked_sig (L : List (Head × Nat)) :
-    Wqo (fun a b : {t // InRankedSig L t} => embed a.val b.val = true) := by
+private theorem ListEmbed.project (v : α → β) {R : β → β → Prop}
+    (h : ListEmbed (fun x y => R (v x) (v y)) xs ys) : ListEmbed R (xs.map v) (ys.map v) := by
+  induction h with
+  | nil => exact .nil
+  | skip _ ih => exact .skip ih
+  | cons h _ ih => exact .cons h ih
+
+/-- The common minimal-bad-tree argument. The root label says which nodes can couple.
+The two concrete whistles below differ only in the arity information carried by that label. -/
+private theorem tree_wqo {S : Head → Nat → Prop} {R : Tm → Tm → Prop}
+    (key : Tm → α) (keys : List α) (keyMember : ∀ {t}, Over S t → key t ∈ keys)
+    (diving : ∀ {x y z}, R x y → y ∈ children z → R x z)
+    (coupling : ∀ {x y}, key x = key y → ListEmbed R (children x) (children y) → R x y) :
+    Wqo (fun (a b : {t // Over S t}) => R a.val b.val) := by
   classical
   apply Classical.byContradiction
   intro h
   obtain ⟨f,bad,m⟩ := minimal (fun t => sizeOf t.val) h
-  let piece (x y : {t // InRankedSig L t}) := x.val ∈ children y.val
+  let piece (x y : {t // Over S t}) := x.val ∈ children y.val
   have small {x y} (mem : piece x y) : sizeOf x.val < sizeOf y.val := by
     cases y with | mk y hy =>
       cases y with
@@ -276,25 +290,99 @@ theorem embed_wqo_on_ranked_sig (L : List (Head × Nat)) :
       | app h as =>
         have lt := List.sizeOf_lt_of_mem (show x.val ∈ as from mem)
         simp +arith; omega
-  have pool := pieces bad m piece small (fun hr hmem => dives hr hmem)
+  have pool := pieces bad m piece small (fun hr hmem => diving hr hmem)
   let Pool := {x // ∃ i, piece x (f i)}
   let fields (i : Nat) : List Pool := (children (f i).val).attach.map fun a =>
     ⟨⟨a.val,child_over (f i).property a.property⟩,i,a.property⟩
-  let keys := none :: L.map some
-  have keymem (i) : label (f i).val ∈ keys := by
-    generalize eqn : f i = a
-    obtain ⟨t,ht⟩ := a
+  obtain ⟨i,j,lt,eqKey,args⟩ := product (finite_eq keys) (higman pool)
+    (fun i => (⟨_,keyMember (f i).property⟩, fields i))
+  have rel := args.project (fun a : Pool => a.val.val)
+  exact bad ⟨i,j,lt,coupling eqKey (by simpa [fields,List.map_map,Function.comp_def] using rel)⟩
+
+/-- Kruskal for the actual positional coupling test. Several arities may belong to the same head. -/
+theorem embed_wqo_on_ranked_sig (L : List (Head × Nat)) :
+    Wqo (fun a b : {t // InRankedSig L t} => embed a.val b.val = true) := by
+  apply tree_wqo (S := fun h n => (h,n) ∈ L) (R := fun a b => embed a b = true)
+    label (none :: L.map some) _ (fun r m => dives r m)
+  · intro x y key args
+    have len : (children x).length = (children y).length := by
+      have eqn := congrArg (fun k : Option (Head × Nat) => (k.map Prod.snd).getD 0) key
+      cases x <;> cases y <;> exact eqn
+    exact couple key (by simpa using embedAll_map id args len)
+  · intro t ht
     cases ht with
     | var => exact .head _
     | app mem _ => exact .tail _ (List.mem_map.mpr ⟨_,mem,rfl⟩)
-  obtain ⟨i,j,lt,key,args⟩ := product (finite_eq keys) (higman pool)
-    (fun i => (⟨_,keymem i⟩, fields i))
-  change label (f i).val = label (f j).val at key
-  have len : (children (f i).val).length = (children (f j).val).length := by
-    have eqn := congrArg (fun k : Option (Head × Nat) => (k.map Prod.snd).getD 0) key
-    cases e : (f i).val <;> cases d : (f j).val <;> rw [e,d] at eqn <;> exact eqn
-  have all := embedAll_map (fun a : Pool => a.val.val) args (by simpa [fields] using len)
-  exact bad ⟨i,j,lt,couple key (by simpa [fields,List.map_map,Function.comp_def] using all)⟩
+
+/-- The bounded-arity formulation needs only a finite head alphabet and an upper bound
+on each application's arity. There is no restriction on the size of a configuration. -/
+theorem embed_wqo_on_sig (L : List Head) (bound : Nat) :
+    Wqo (fun a b : {t // Over (fun h n => h ∈ L ∧ n ≤ bound) t} => embed a.val b.val = true) := by
+  let ranked := L.flatMap (fun h => (List.range (bound+1)).map (fun n => (h,n)))
+  have liftTerm {t} (ht : Over (fun h n => h ∈ L ∧ n ≤ bound) t) : InRankedSig ranked t := by
+    induction ht with
+    | var => exact .var
+    | app mem _ ih =>
+      exact .app (List.mem_flatMap.mpr ⟨_,mem.1,List.mem_map.mpr ⟨_,List.mem_range.mpr (by omega),rfl⟩⟩) ih
+  intro f
+  exact embed_wqo_on_ranked_sig ranked (fun i => ⟨(f i).val,liftTerm (f i).property⟩)
+
+/-! The subword variant from the question also works with unbounded arity. -/
+mutual
+  def embedSubword : Tm → Tm → Bool
+    | .var _, .var _ => true
+    | .app _ _, .var _ => false
+    | a, .app k bs =>
+      (match a with
+       | .var _ => false
+       | .app h as => h == k && subwordArgs as bs) || subwordAny a bs
+  def subwordArgs : List Tm → List Tm → Bool
+    | [], _ => true
+    | _::_, [] => false
+    | a::as, b::bs => (embedSubword a b && subwordArgs as bs) || subwordArgs (a::as) bs
+  def subwordAny : Tm → List Tm → Bool
+    | _, [] => false
+    | a, b::bs => embedSubword a b || subwordAny a bs
+end
+
+private theorem subword_args (h : ListEmbed (fun a b => embedSubword a b = true) xs ys) :
+    subwordArgs xs ys = true := by
+  induction h with
+  | nil => simp [subwordArgs]
+  | @skip as bs b h ih => cases as <;> simp_all [subwordArgs]
+  | cons h _ ih => simp [subwordArgs,h,ih]
+
+private def headLabel : Tm → Option Head
+  | .var _ => none
+  | .app h _ => some h
+
+theorem embedSubword_wqo_on_sig (L : List Head) :
+    Wqo (fun a b : {t // InSig L t} => embedSubword a.val b.val = true) := by
+  apply tree_wqo (S := fun h _ => h ∈ L) (R := fun a b => embedSubword a b = true)
+    headLabel (none :: L.map some)
+  · intro t ht
+    cases ht with
+    | var => exact .head _
+    | app mem _ => exact .tail _ (List.mem_map.mpr ⟨_,mem,rfl⟩)
+  · intro x y z r mem
+    cases z with
+    | var => contradiction
+    | app hd as =>
+      change y ∈ as at mem
+      have hit : subwordAny x as = true := by
+        induction as with
+        | nil => contradiction
+        | cons a as ih =>
+          rcases List.mem_cons.mp mem with rfl | h
+          · simp [subwordAny,r]
+          · simp [subwordAny,ih h]
+      cases x <;> simp [embedSubword,hit]
+  · intro x y key rel
+    have args := subword_args rel
+    cases x <;> cases y <;> simp_all [headLabel,children,embedSubword]
+    subst_vars
+    left
+    exact head_beq_self _
 
 private def star (n : Nat) := Tm.app (.con "C") (List.replicate n (.var "x"))
 
@@ -329,6 +417,8 @@ theorem not_embed_wqo_on_sig :
 
 #print axioms higman
 #print axioms embed_wqo_on_ranked_sig
+#print axioms embed_wqo_on_sig
+#print axioms embedSubword_wqo_on_sig
 #print axioms not_embed_wqo_on_sig
 
 end Wqo
